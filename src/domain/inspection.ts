@@ -29,6 +29,13 @@ export interface Inspection extends InspectionFields {
   updatedAt: string;
 }
 
+/** An inspection as the server stores and returns it (TRD 8). */
+export interface ServerRecord extends Inspection {
+  version: number;
+  deleted: boolean;
+  photoIds: string[];
+}
+
 export const EDITABLE_FIELDS: readonly (keyof InspectionFields)[] = [
   'title',
   'siteName',
