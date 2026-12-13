@@ -24,6 +24,7 @@ import {
   upsertFromServer,
   type ListQuery,
   type LocalInspection,
+  type SortKey,
 } from '../inspectionsRepo';
 import { insertPhoto, listPhotos, type LocalPhoto } from '../photosRepo';
 import { SEED_COUNT, SEED_VALUE, generateSeedInspections } from '../seed';
@@ -228,12 +229,44 @@ describe('listInspections', () => {
     expect(other.photoCount).toBe(0);
   });
 
+  test('falls back to updated_desc for an unknown sort key', async () => {
+    const list = await listInspections(db, { ...ALL, sort: 'bogus' as SortKey });
+    expect(list.map((r) => r.id)).toEqual((await listInspections(db, ALL)).map((r) => r.id));
+    const viaPrototype = await listInspections(db, { ...ALL, sort: 'toString' as SortKey });
+    expect(viaPrototype).toHaveLength(SEED_COUNT);
+  });
+
   test('list query on 250 rows resolves under 50 ms', async () => {
+    // 0-3 photos per row, some soft-deleted, so the thumbnail and count subqueries do real work.
+    let photos = 0;
+    await db.transaction(async (tx) => {
+      for (const [i, rec] of seed.entries()) {
+        for (let n = 0; n < i % 4; n++) {
+          const id = `${rec.id}-p${n}`;
+          await insertPhoto(
+            tx,
+            makePhoto({
+              id,
+              inspectionId: rec.id,
+              localPath: `photos/${rec.id}/${id}.jpg`,
+              thumbPath: `photos/${rec.id}/${id}_thumb.jpg`,
+              createdAt: `2026-12-0${n + 1}T00:00:00.000Z`,
+              deletedAt: n === 0 && i % 8 === 3 ? '2026-12-05T00:00:00.000Z' : null,
+            }),
+          );
+          photos++;
+        }
+      }
+    });
+    expect(photos).toBeGreaterThan(300);
+
     await listInspections(db, ALL); // warm-up
     const start = performance.now();
     const list = await listInspections(db, ALL);
     const elapsed = performance.now() - start;
     expect(list).toHaveLength(SEED_COUNT);
+    expect(list.some((r) => r.photoCount === 3)).toBe(true);
+    expect(list.some((r) => r.photoCount === 2 && r.thumbPath?.endsWith('-p1_thumb.jpg'))).toBe(true);
     expect(elapsed).toBeLessThan(50);
   });
 });

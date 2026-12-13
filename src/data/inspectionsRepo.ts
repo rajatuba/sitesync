@@ -160,6 +160,11 @@ const ORDER_BY: Record<SortKey, string> = {
     "CASE i.priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, i.updated_at DESC, i.id",
 };
 
+/** Own-property lookup, so an unknown key (or one like 'toString') falls back to updated_desc. */
+function orderBy(sort: SortKey): string {
+  return Object.prototype.hasOwnProperty.call(ORDER_BY, sort) ? ORDER_BY[sort] : ORDER_BY.updated_desc;
+}
+
 /** Escapes LIKE wildcards so the term matches literally (used with ESCAPE '\'). */
 function escapeLike(term: string): string {
   return term.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -202,7 +207,7 @@ export async function listInspections(db: Db, q: ListQuery): Promise<InspectionL
         WHERE p.inspection_id = i.id AND p.deleted_at IS NULL) AS photoCount
     FROM inspections i
     WHERE ${where.join(' AND ')}
-    ORDER BY ${ORDER_BY[q.sort]}`;
+    ORDER BY ${orderBy(q.sort)}`;
   return db.getAll<InspectionListItem>(sql, params);
 }
 

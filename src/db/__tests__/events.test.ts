@@ -57,3 +57,27 @@ test('unsubscribe stops notifications', () => {
   dbEvents.emit(['kv']);
   expect(received).toEqual([]);
 });
+
+test('a throwing listener does not stop other listeners or fail a committed withWrite', async () => {
+  const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const boom = new Error('listener failed');
+  const unsubscribeThrower = dbEvents.subscribe(() => {
+    throw boom;
+  });
+  const later: (Set<Table> | '*')[] = [];
+  const unsubscribeLater = dbEvents.subscribe((t) => later.push(t));
+  try {
+    const result = await withWrite(db, ['kv'], async (tx) => {
+      await tx.run('INSERT INTO kv (key, value) VALUES (?, ?)', ['c', '3']);
+      return 42;
+    });
+    expect(result).toBe(42);
+    expect(received).toEqual([new Set(['kv'])]);
+    expect(later).toEqual([new Set(['kv'])]);
+    expect(errorSpy).toHaveBeenCalledWith(expect.any(String), boom);
+  } finally {
+    unsubscribeThrower();
+    unsubscribeLater();
+    errorSpy.mockRestore();
+  }
+});
