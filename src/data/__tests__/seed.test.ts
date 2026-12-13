@@ -1,4 +1,14 @@
-import { CATEGORIES, PRIORITIES, STATUSES, inspectionFieldsSchema, pickFields } from '@/domain/inspection';
+import { execFileSync } from 'child_process';
+import path from 'path';
+import {
+  CATEGORIES,
+  PRIORITIES,
+  STATUSES,
+  inspectionFieldsSchema,
+  pickFields,
+  type Category,
+  type Inspection,
+} from '@/domain/inspection';
 import { SEED_COUNT, SEED_VALUE, generateSeedInspections } from '../seed';
 
 const NOW = new Date(2026, 11, 14, 10, 30, 0);
@@ -79,10 +89,24 @@ test('createdAt/updatedAt are ISO UTC, ordered, and within the past 90 days', ()
   }
 });
 
-test('titles follow "<Category> inspection — <Site>"', () => {
+const CATEGORY_LABELS: Record<Category, string> = {
+  electrical: 'Electrical',
+  fire_safety: 'Fire safety',
+  structural: 'Structural',
+  plumbing: 'Plumbing',
+  hvac: 'HVAC',
+};
+
+test('titles are "<Category label> inspection — <Site>" with the label matching the category', () => {
   for (const r of records) {
-    expect(r.title).toBe(r.title.replace(/ — .*$/, '') + ' — ' + r.siteName);
-    expect(r.title).toMatch(/^[A-Z][A-Za-z ]* inspection — /);
+    expect(r.title).toBe(`${CATEGORY_LABELS[r.category]} inspection — ${r.siteName}`);
+  }
+});
+
+test('createdAt falls before the scheduled day (local midnight)', () => {
+  for (const r of records) {
+    const [y, m, d] = r.scheduledFor.split('-').map(Number);
+    expect(Date.parse(r.createdAt)).toBeLessThan(new Date(y, m - 1, d).getTime());
   }
 });
 
@@ -90,4 +114,41 @@ test('uses about a dozen inspector names', () => {
   const inspectors = new Set(records.map((r) => r.inspector));
   expect(inspectors.size).toBeGreaterThanOrEqual(10);
   expect(inspectors.size).toBeLessThanOrEqual(14);
+});
+
+describe('across time zones', () => {
+  // 05:00 UTC: Dec 13 in Los Angeles, Dec 14 in UTC, Dec 14 19:00 in Kiritimati (UTC+14).
+  // The Los Angeles −60/+30 day window crosses the Nov 1 DST transition.
+  const NOW_MS = Date.UTC(2026, 11, 14, 5);
+  const ZONES = ['UTC', 'America/Los_Angeles', 'Pacific/Kiritimati'];
+  const SCRIPT = path.resolve(__dirname, '../../../test/seedInTz.cjs');
+
+  const generateIn = (tz: string): Inspection[] =>
+    JSON.parse(
+      execFileSync(process.execPath, [SCRIPT, String(NOW_MS), String(SEED_COUNT), String(SEED_VALUE)], {
+        env: { ...process.env, TZ: tz },
+        encoding: 'utf8',
+      }),
+    );
+  const byZone = new Map(ZONES.map((tz) => [tz, generateIn(tz)]));
+  const withoutSchedule = (rs: Inspection[]) => rs.map(({ scheduledFor: _omit, ...rest }) => rest);
+
+  test('every field except scheduledFor is identical in every zone', () => {
+    const reference = withoutSchedule(byZone.get('UTC')!);
+    for (const tz of ZONES) {
+      expect(withoutSchedule(byZone.get(tz)!)).toEqual(reference);
+    }
+  });
+
+  test('scheduledFor stays in the local −60/+30 window and after the local createdAt date', () => {
+    for (const tz of ZONES) {
+      const localDateOf = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(ms);
+      const min = localDateOf(NOW_MS - 60 * DAY_MS);
+      const max = localDateOf(NOW_MS + 30 * DAY_MS);
+      for (const r of byZone.get(tz)!) {
+        expect(r.scheduledFor >= min && r.scheduledFor <= max).toBe(true);
+        expect(localDateOf(Date.parse(r.createdAt)) < r.scheduledFor).toBe(true);
+      }
+    }
+  });
 });

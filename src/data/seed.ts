@@ -160,7 +160,8 @@ function notesFor(rng: Rng, status: InspectionStatus, category: Category): strin
 
 /**
  * Deterministic sample inspections: the same (count, seed, now) always yields
- * deep-equal output, so the local DB and the mock server can be seeded identically.
+ * deep-equal output in a given time zone, so the local DB and the mock server can be
+ * seeded identically. Across zones only `scheduledFor` (a local calendar date) differs.
  */
 export function generateSeedInspections(count: number, seed: number, now: Date): Inspection[] {
   const rng = mulberry32(seed);
@@ -180,8 +181,10 @@ export function generateSeedInspections(count: number, seed: number, now: Date):
     const status = statusFor(rng, offsetDays);
     const notes = notesFor(rng, status, category);
 
-    // Created before the scheduled day (when that is in the past), never after now.
-    const createdUpperMs = Math.min(nowMs, scheduledDay.getTime());
+    // Timestamps use only epoch-ms arithmetic so they don't depend on the time zone.
+    // The 2-day margin keeps createdAt on an earlier local date than scheduledFor in
+    // every zone, even across a DST change; createdAt is never after now.
+    const createdUpperMs = Math.min(nowMs, nowMs + (offsetDays - 2) * DAY_MS);
     const createdMs = earliestCreatedMs + Math.floor(rng() * (createdUpperMs - earliestCreatedMs));
     const updatedMs = rng() < 0.4 ? createdMs : createdMs + Math.floor(rng() * (nowMs - createdMs));
 
