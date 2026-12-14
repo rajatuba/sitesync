@@ -77,6 +77,7 @@ export default function RootLayout() {
           />
           <Stack.Screen name="inspection/new" options={{ title: t('form.newTitle') }} />
           <Stack.Screen name="inspection/[id]/index" options={{ title: t('detail.title') }} />
+          <Stack.Screen name="inspection/[id]/edit" options={{ title: t('form.editTitle') }} />
           <Stack.Screen
             name="conflict/[id]"
             options={{

@@ -7,6 +7,8 @@ type PlatformSymbols = Exclude<SymbolViewProps['name'], string>;
 const SYMBOLS = {
   add: { ios: 'plus', android: 'add', web: 'add' },
   alert: { ios: 'exclamationmark.circle', android: 'error', web: 'error' },
+  calendar: { ios: 'calendar', android: 'calendar_today', web: 'calendar_today' },
+  camera: { ios: 'camera', android: 'photo_camera', web: 'photo_camera' },
   check: { ios: 'checkmark', android: 'check', web: 'check' },
   chevronDown: { ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'keyboard_arrow_down' },
   chevronRight: { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' },

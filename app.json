@@ -30,7 +30,8 @@
           "photosPermission": "SiteSync accesses your photos to attach them to inspections.",
           "cameraPermission": "SiteSync uses the camera to photograph inspection findings."
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ],
     "scheme": "sitesync"
   }

@@ -60,6 +60,14 @@ export class PhotoLimitError extends Error {
   }
 }
 
+/** An inspection that was filled in before it was first saved, with the photos taken for it. */
+export interface InspectionDraft {
+  /** The id the inspection gets. The photos are stored under it. */
+  id: string;
+  /** In the order they are shown. */
+  photos: ProcessedPhoto[];
+}
+
 /** What a command's transaction did: whether it wrote, and which files it orphaned. */
 interface Outcome {
   wrote: boolean;
@@ -122,12 +130,36 @@ export function createCommands(d: CommandDeps) {
     return [];
   }
 
+  async function insertNewPhoto(tx: Db, inspectionId: string, p: ProcessedPhoto, createdAt: string) {
+    await insertPhoto(tx, {
+      id: p.id,
+      inspectionId,
+      localPath: p.localPath,
+      thumbPath: p.thumbPath,
+      width: p.width,
+      height: p.height,
+      bytes: p.bytes,
+      uploadedBytes: 0,
+      remoteUrl: null,
+      uploadStatus: 'pending',
+      createdAt,
+      deletedAt: null,
+    });
+    await enqueue(tx, { opType: 'photo_upload', entityId: p.id, inspectionId }, d.now(), d.newId);
+  }
+
   return {
-    /** Returns the new id. Throws ZodError if the fields are invalid. */
-    async createInspection(fields: InspectionFields): Promise<string> {
+    /**
+     * Returns the new id. A draft's photos are saved in the same transaction, so the inspection
+     * never exists without them; the caller owns their files until this resolves. Throws ZodError
+     * if the fields are invalid, or PhotoLimitError.
+     */
+    async createInspection(fields: InspectionFields, draft?: InspectionDraft): Promise<string> {
       const valid = inspectionFieldsSchema.parse(fields);
-      const id = d.newId();
-      const at = nowIso();
+      const { id, photos } = draft ?? { id: d.newId(), photos: [] };
+      if (photos.length > MAX_PHOTOS) throw new PhotoLimitError();
+      const createdMs = d.now();
+      const at = new Date(createdMs).toISOString();
       await write(OUTBOX_TABLES, async (tx) => {
         await insertInspection(tx, {
           ...valid,
@@ -141,6 +173,10 @@ export function createCommands(d: CommandDeps) {
           deletedAt: null,
         });
         await enqueue(tx, { opType: 'create', entityId: id, inspectionId: id }, d.now(), d.newId);
+        for (const [i, photo] of photos.entries()) {
+          // Photos are shown by creation time, so equal times would mix up their order.
+          await insertNewPhoto(tx, id, photo, new Date(createdMs + i).toISOString());
+        }
         return WROTE;
       });
       return id;
@@ -219,21 +255,7 @@ export function createCommands(d: CommandDeps) {
           throw new Error(`Cannot add a photo to inspection ${inspectionId}: it does not exist or is deleted`);
         }
         if ((await listPhotos(tx, inspectionId)).length >= MAX_PHOTOS) throw new PhotoLimitError();
-        await insertPhoto(tx, {
-          id: p.id,
-          inspectionId,
-          localPath: p.localPath,
-          thumbPath: p.thumbPath,
-          width: p.width,
-          height: p.height,
-          bytes: p.bytes,
-          uploadedBytes: 0,
-          remoteUrl: null,
-          uploadStatus: 'pending',
-          createdAt: nowIso(),
-          deletedAt: null,
-        });
-        await enqueue(tx, { opType: 'photo_upload', entityId: p.id, inspectionId }, d.now(), d.newId);
+        await insertNewPhoto(tx, inspectionId, p, nowIso());
         return WROTE;
       });
     },
