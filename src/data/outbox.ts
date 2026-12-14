@@ -165,7 +165,11 @@ export async function enqueueDelete(
  * Records a photo delete (TRD §4). Touches only the outbox and the stored sync status.
  * - The photo's only op is a never-sent photo_upload: it is removed, nothing goes to the
  *   server, and `purgedLocally` is true (the caller deletes the photo row and files).
- * - Otherwise a photo_delete is appended (after any upload that was already sent).
+ * - Otherwise every upload that is not in flight (waiting to retry, reset by Retry, or
+ *   failed) is removed, and a photo_delete is appended. The photo may be partly or fully on
+ *   the server, so it must be told; its deletePhoto accepts unknown and partial ids. Keeping
+ *   the upload would block the delete or re-send a photo the user removed.
+ * - An in_flight upload stays, with the photo_delete queued behind it.
  * Idempotent: if a photo_delete already exists, nothing more is appended.
  */
 export async function enqueuePhotoDelete(
@@ -180,8 +184,14 @@ export async function enqueuePhotoDelete(
   if (ops.length > 0 && ops.every((r) => r.op_type === 'photo_upload' && neverSent(r))) {
     await tx.run('DELETE FROM outbox WHERE entity_id = ?', [photoId]);
     purgedLocally = true;
-  } else if (!ops.some((r) => r.op_type === 'photo_delete')) {
-    await append(tx, 'photo_delete', photoId, inspectionId, now, newKey);
+  } else {
+    await tx.run(
+      "DELETE FROM outbox WHERE entity_id = ? AND op_type = 'photo_upload' AND state <> 'in_flight'",
+      [photoId],
+    );
+    if (!ops.some((r) => r.op_type === 'photo_delete')) {
+      await append(tx, 'photo_delete', photoId, inspectionId, now, newKey);
+    }
   }
   await recomputeSyncStatus(tx, inspectionId);
   return { purgedLocally };
