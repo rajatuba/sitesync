@@ -29,7 +29,8 @@ const DEBOUNCE_MS = 300;
  * for delays over about 24 days.
  */
 const MAX_TIMER_MS = 60_000;
-const LAST_SYNC_KEY = 'last_sync_at';
+/** kv key: epoch ms of the last complete sync. */
+export const LAST_SYNC_KEY = 'last_sync_at';
 
 export type SyncReason =
   | 'start'

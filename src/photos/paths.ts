@@ -1,3 +1,6 @@
+/** Holds every photo file, relative to the documents directory. */
+export const PHOTOS_DIR = 'photos';
+
 /** Bytes sent per upload request (128 KiB). */
 export const CHUNK_SIZE = 131072;
 
@@ -6,7 +9,7 @@ export const CHUNK_SIZE = 131072;
  * stored, because the iOS container path changes between installs and updates.
  */
 export function photoRelPaths(inspectionId: string, photoId: string): { full: string; thumb: string } {
-  const base = `photos/${inspectionId}/${photoId}`;
+  const base = `${PHOTOS_DIR}/${inspectionId}/${photoId}`;
   return { full: `${base}.jpg`, thumb: `${base}_thumb.jpg` };
 }
 

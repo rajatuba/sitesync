@@ -3,13 +3,13 @@
  * module that touches the camera, the photo library and photo files. Call processImage for one
  * image at a time: decoded images are large.
  */
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat, type ImageRef } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 
 import type { ProcessedPhoto } from '@/data/commands';
 
-import { photoRelPaths, resolvePhotoUri } from './paths';
+import { PHOTOS_DIR, photoRelPaths, resolvePhotoUri } from './paths';
 
 const FULL = { longEdge: 1600, quality: 0.7 };
 const THUMB = { longEdge: 320, quality: 0.6 };
@@ -139,6 +139,12 @@ export async function deletePhotoFiles(relPaths: string[]): Promise<void> {
     }
   }
   if (errors.length > 0) throw errors[0];
+}
+
+/** Removes every stored photo. Does nothing if there are none. */
+export function deleteAllPhotoFiles(): void {
+  const dir = new Directory(Paths.document, PHOTOS_DIR);
+  if (dir.exists) dir.delete();
 }
 
 function storedFile(relPath: string): File {

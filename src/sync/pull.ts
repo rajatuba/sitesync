@@ -9,7 +9,8 @@ import { PURGE_TABLES, deleteFilesBestEffort, purgeInspection } from './purge';
 import type { ServerApi } from './serverApi';
 
 const PAGE_SIZE = 100;
-const CURSOR_KEY = 'pull_cursor';
+/** kv key: the server change sequence applied so far. */
+export const CURSOR_KEY = 'pull_cursor';
 
 export interface PullDeps {
   /** The root database, not a transaction handle (see withWrite). */
