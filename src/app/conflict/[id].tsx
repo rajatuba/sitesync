@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useMemo, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useLiveQuery } from '@/hooks/useLiveQuery';
@@ -12,6 +12,7 @@ import {
   EditConflict,
   LocalDeleteConflict,
   RemoteDeleteConflict,
+  type Warning,
 } from '@/ui/components/ConflictBodies';
 import { EmptyState } from '@/ui/components/EmptyState';
 import {
@@ -50,8 +51,11 @@ function ResolveConflict({ id }: { id: string }) {
   const [changed, setChanged] = useState(false);
   const [failed, setFailed] = useState(false);
   const [resolving, setResolving] = useState(false);
-  /** The same as resolving, but known at once, so a second tap in the same moment is ignored. */
-  const isResolving = useRef(false);
+  /**
+   * From the tap on a decision until it is applied or cancelled. Known at once, before the buttons
+   * are drawn as disabled, so a second tap in the same moment is ignored.
+   */
+  const isDeciding = useRef(false);
 
   // While resolving, the screen stays as it was: the conflict vanishes just before it closes.
   if (!resolving && data && !(review && isSameReview(data, review))) {
@@ -61,16 +65,33 @@ function ResolveConflict({ id }: { id: string }) {
     setChanged(review !== null);
   }
 
-  async function resolve(resolution: Resolution): Promise<void> {
-    if (isResolving.current || !review) return;
-    isResolving.current = true;
+  function decide(shown: ConflictReview, resolution: Resolution, warning?: Warning): void {
+    if (isDeciding.current) return;
+    isDeciding.current = true;
+    if (!warning) {
+      void resolve(shown, resolution);
+      return;
+    }
+    Alert.alert(warning.title, `${warning.lost} ${t('conflict.cannotUndo')}`, [
+      {
+        text: t('conflict.cancel'),
+        style: 'cancel',
+        onPress: () => {
+          isDeciding.current = false;
+        },
+      },
+      { text: warning.action, style: 'destructive', onPress: () => void resolve(shown, resolution) },
+    ]);
+  }
+
+  async function resolve(shown: ConflictReview, resolution: Resolution): Promise<void> {
     setResolving(true);
     setFailed(false);
     try {
       const { db, resolveConflict } = getServices();
       // If it just changed, the decision was about something else: let the user see it first.
       const current = await loadConflictReview(db, id);
-      if (current && isSameReview(current, review)) {
+      if (current && isSameReview(current, shown)) {
         await resolveConflict(id, resolution);
         // The user may have left already, and then going back would close the screen below.
         if (navigation.isFocused()) close();
@@ -80,7 +101,7 @@ function ResolveConflict({ id }: { id: string }) {
       console.error(`Could not resolve the conflict of ${id}`, e);
       setFailed(true);
     }
-    isResolving.current = false;
+    isDeciding.current = false;
     setResolving(false);
   }
 
@@ -99,7 +120,7 @@ function ResolveConflict({ id }: { id: string }) {
   }
 
   const blocked = resolving || changed;
-  const onResolve = (resolution: Resolution) => void resolve(resolution);
+  const onResolve = (resolution: Resolution, warning?: Warning) => decide(review, resolution, warning);
   const hasFooter = review.kind === 'edit' || changed || failed;
 
   return (

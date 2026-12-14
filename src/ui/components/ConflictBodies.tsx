@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { threeWayMerge } from '@/domain/diff';
-import { t as translate, useTranslation } from '@/i18n';
+import { useTranslation } from '@/i18n';
 import type { Resolution } from '@/sync/conflicts';
 import { changedFields, type Choices, type ReviewOf, type Side } from '@/ui/conflictReview';
 import { fieldText } from '@/ui/fieldText';
@@ -28,6 +28,8 @@ export function EditConflict({ review, choices, onChange }: EditConflictProps) {
   const { conflicts, autoFromRemote } = threeWayMerge(base, local, server);
   const onlyLocal = changedFields(base, local).filter((field) => server[field] === base[field]);
 
+  // None are left if a later edit made both sides agree.
+  const hasChoices = conflicts.length > 0;
   const sides = conflicts.map(({ field }) => choices[field] ?? 'local');
   const common: Side | 'mixed' = sides.every((side) => side === sides[0]) ? sides[0] : 'mixed';
   const keepAll = (side: Side | 'mixed') => {
@@ -37,11 +39,11 @@ export function EditConflict({ review, choices, onChange }: EditConflictProps) {
   return (
     <>
       <Text style={styles.text}>
-        {conflicts.length > 0
+        {hasChoices
           ? t('conflict.edit.intro', { count: conflicts.length })
           : t('conflict.edit.nothingToChoose')}
       </Text>
-      {conflicts.length > 0 && (
+      {hasChoices && (
         <SegmentedControl<Side | 'mixed'>
           label={t('conflict.edit.allFields')}
           options={[
@@ -64,14 +66,14 @@ export function EditConflict({ review, choices, onChange }: EditConflictProps) {
       ))}
       <ChangeList
         title={t('conflict.edit.autoTitle')}
-        hint={t('conflict.edit.autoHint')}
+        hint={hasChoices ? t('conflict.edit.autoHint') : undefined}
         fields={autoFromRemote}
         before={base}
         after={server}
       />
       <ChangeList
         title={t('conflict.edit.ownTitle')}
-        hint={t('conflict.edit.ownHint')}
+        hint={hasChoices ? t('conflict.edit.ownHint') : undefined}
         fields={onlyLocal}
         before={base}
         after={local}
@@ -80,10 +82,18 @@ export function EditConflict({ review, choices, onChange }: EditConflictProps) {
   );
 }
 
+/** Shown for confirmation before a decision that loses data. */
+export interface Warning {
+  title: string;
+  lost: string;
+  /** The button that goes ahead. */
+  action: string;
+}
+
 interface DeleteConflictProps<K extends 'deleted_remotely' | 'delete_vs_edit'> {
   review: ReviewOf<K>;
   disabled: boolean;
-  onResolve: (resolution: Resolution) => void;
+  onResolve: (resolution: Resolution, warning?: Warning) => void;
 }
 
 /** The server deleted what the user edited. */
@@ -121,8 +131,9 @@ export function RemoteDeleteConflict({
         danger
         disabled={disabled}
         onPress={() =>
-          confirm(t('conflict.deletedRemotely.confirm'), lost, discard, () =>
-            onResolve({ kind: 'discard' }),
+          onResolve(
+            { kind: 'discard' },
+            { title: t('conflict.deletedRemotely.confirm'), lost, action: discard },
           )
         }
       />
@@ -146,7 +157,6 @@ export function LocalDeleteConflict({
   const keep = t('conflict.deleteVsEdit.keepServer');
   const keepHint = t('conflict.deleteVsEdit.keepServerHint');
   const keepLoses = t('conflict.deleteVsEdit.keepServerLoses');
-  const keepServer = () => onResolve({ kind: 'keep_server' });
   const remove = t('conflict.deleteVsEdit.deleteAnyway');
   const removeHint = t('conflict.deleteVsEdit.deleteAnywayHint');
   return (
@@ -171,10 +181,14 @@ export function LocalDeleteConflict({
         label={keep}
         hint={unsynced.length > 0 ? `${keepHint} ${keepLoses}` : keepHint}
         disabled={disabled}
-        onPress={() => {
-          if (unsynced.length === 0) keepServer();
-          else confirm(t('conflict.deleteVsEdit.confirmKeepServer'), keepLoses, keep, keepServer);
-        }}
+        onPress={() =>
+          onResolve(
+            { kind: 'keep_server' },
+            unsynced.length > 0
+              ? { title: t('conflict.deleteVsEdit.confirmKeepServer'), lost: keepLoses, action: keep }
+              : undefined,
+          )
+        }
       />
       <Action
         label={remove}
@@ -182,21 +196,14 @@ export function LocalDeleteConflict({
         danger
         disabled={disabled}
         onPress={() =>
-          confirm(t('conflict.deleteVsEdit.confirmDelete'), removeHint, remove, () =>
-            onResolve({ kind: 'delete_anyway' }),
+          onResolve(
+            { kind: 'delete_anyway' },
+            { title: t('conflict.deleteVsEdit.confirmDelete'), lost: removeHint, action: remove },
           )
         }
       />
     </>
   );
-}
-
-/** Asks once more before a decision that loses data. */
-function confirm(title: string, lost: string, action: string, onConfirm: () => void): void {
-  Alert.alert(title, `${lost} ${translate('conflict.cannotUndo')}`, [
-    { text: translate('conflict.cancel'), style: 'cancel' },
-    { text: action, style: 'destructive', onPress: onConfirm },
-  ]);
 }
 
 interface ActionProps {
