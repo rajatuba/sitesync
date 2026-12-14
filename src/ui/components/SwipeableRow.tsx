@@ -1,19 +1,26 @@
 import { ImpactFeedbackStyle, impactAsync } from 'expo-haptics';
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  memo,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import ReanimatedSwipeable, {
-  SwipeDirection,
-  type SwipeableMethods,
-} from 'react-native-gesture-handler/ReanimatedSwipeable';
+import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Animated, {
   Easing,
-  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { useTranslation } from '@/i18n';
 import { FIXED_HEIGHT_FONT_SCALE, limitedFont, useTheme, type ThemeTokens } from '@/ui/theme';
@@ -26,7 +33,8 @@ const FULL_SWIPE = 0.5;
 /** More sideways travel than the default 10, so that scrolling at a slant doesn't move a row. */
 const DRAG_OFFSET = 20;
 const SETTLE = { mass: 1, stiffness: 320, damping: 36 };
-const LEAVE_MS = 200;
+/** How long a deleted row takes to slide out. Keep it in the list that long after onDelete. */
+export const LEAVE_MS = 160;
 
 /** The row showing its Delete button. There is at most one. */
 let openRow: SwipeableMethods | null = null;
@@ -39,57 +47,74 @@ export function closeOpenRow(): void {
 interface Props {
   /** The record in this row. */
   rowId: string;
-  /** Resolves to false if the record wasn't deleted; the row then slides back. */
+  /**
+   * Called as soon as the delete is certain, while the row still slides out. Resolves to false if
+   * the record wasn't deleted; the row then slides back.
+   */
   onDelete: (id: string) => Promise<boolean>;
   children: ReactNode;
 }
 
-/** Swipe left a little for a Delete button, or past half of the row to delete at once. */
-export function SwipeableRow(props: Props) {
-  // The list reuses row views for other records. A row that has been swiped is built anew then, so
-  // its position can't show on another record. Untouched rows have no position and are just reused.
-  const [view, setView] = useState({ rowId: props.rowId, swiped: false, generation: 0 });
-  if (view.rowId !== props.rowId) {
-    const generation = view.generation + (view.swiped ? 1 : 0);
-    setView({ rowId: props.rowId, swiped: false, generation });
+/** The row's content. It reaches the moving part this way so that only the content renders again. */
+const RowContent = createContext<ReactNode>(null);
+const RowContentSlot = () => use(RowContent);
+
+/**
+ * Swipe left a little for a Delete button, or past half of the row to delete at once.
+ *
+ * The list reuses row views for other records, constantly while scrolling. Swipeable is too heavy
+ * to render again each time, so it gets props that never change.
+ */
+export function SwipeableRow({ rowId, onDelete, children }: Props) {
+  // A row that has been swiped is built anew when it gets another record, so its position can't
+  // show on that one. Untouched rows have no position to lose.
+  const [swipedId, setSwipedId] = useState<string | null>(null);
+  const [generation, setGeneration] = useState(0);
+  if (swipedId !== null && swipedId !== rowId) {
+    setSwipedId(null);
+    setGeneration(generation + 1);
   }
+
+  const latest = useRef({ rowId, onDelete });
+  useLayoutEffect(() => {
+    latest.current = { rowId, onDelete };
+  }, [rowId, onDelete]);
+  const onSwipe = useCallback(() => setSwipedId(latest.current.rowId), []);
+  const deleteRow = useCallback(() => latest.current.onDelete(latest.current.rowId), []);
+
   return (
-    <Swipeable
-      key={view.generation}
-      {...props}
-      onSwipe={() => setView((v) => (v.swiped ? v : { ...v, swiped: true }))}
-    />
+    <RowContent value={children}>
+      <Swipeable key={generation} onSwipe={onSwipe} onDelete={deleteRow} />
+    </RowContent>
   );
 }
 
-function Swipeable({ rowId, onDelete, onSwipe, children }: Props & { onSwipe: () => void }) {
+interface SwipeableProps {
+  onSwipe: () => void;
+  onDelete: () => Promise<boolean>;
+}
+
+const Swipeable = memo(function Swipeable({ onSwipe, onDelete }: SwipeableProps) {
   const { width } = useWindowDimensions();
   const methods = useRef<SwipeableMethods>(null);
-  /** Past the full-swipe line. Set from the UI thread, always before the release is reported. */
+  /** Past the full-swipe line. Reported by DeleteAction, always before the release is. */
   const armed = useRef(false);
   const deleting = useRef(false);
   /** Moves the content out of the row, on top of where the swipe has put it. */
   const leave = useSharedValue(0);
   const leaveStyle = useAnimatedStyle(() => ({ transform: [{ translateX: leave.get() }] }));
 
-  function setArmed(value: boolean) {
+  function onArmedChange(value: boolean) {
     if (deleting.current) return;
     armed.current = value;
     if (value) vibrate(ImpactFeedbackStyle.Light);
   }
 
-  function startDelete() {
+  async function startDelete() {
     if (deleting.current) return;
     deleting.current = true;
-    leave.set(
-      withTiming(-width, { duration: LEAVE_MS, easing: Easing.out(Easing.quad) }, () => {
-        scheduleOnRN(finishDelete);
-      }),
-    );
-  }
-
-  async function finishDelete() {
-    if (await onDelete(rowId)) return;
+    leave.set(withTiming(-width, { duration: LEAVE_MS, easing: Easing.out(Easing.quad) }));
+    if (await onDelete()) return;
     deleting.current = false;
     armed.current = false;
     methods.current?.close();
@@ -99,9 +124,9 @@ function Swipeable({ rowId, onDelete, onSwipe, children }: Props & { onSwipe: ()
   function onWillOpen() {
     if (openRow !== methods.current) closeOpenRow();
     openRow = methods.current;
-    if (!armed.current) return;
+    if (!armed.current || deleting.current) return;
     vibrate(ImpactFeedbackStyle.Medium);
-    startDelete();
+    void startDelete();
   }
 
   return (
@@ -111,22 +136,22 @@ function Swipeable({ rowId, onDelete, onSwipe, children }: Props & { onSwipe: ()
       dragOffsetFromLeft={DRAG_OFFSET}
       animationOptions={SETTLE}
       onSwipeableOpenStartDrag={onSwipe}
-      onSwipeableWillOpen={(direction) => {
-        if (direction === SwipeDirection.LEFT) onWillOpen();
-      }}
+      onSwipeableWillOpen={onWillOpen}
       renderRightActions={(_, translation) => (
         <DeleteAction
           translation={translation}
           rowWidth={width}
-          onArmedChange={setArmed}
+          onArmedChange={onArmedChange}
           onPress={startDelete}
         />
       )}
     >
-      <Animated.View style={leaveStyle}>{children}</Animated.View>
+      <Animated.View style={leaveStyle}>
+        <RowContentSlot />
+      </Animated.View>
     </ReanimatedSwipeable>
   );
-}
+});
 
 interface DeleteActionProps {
   /** How far the row has moved: negative to the left. */
@@ -141,16 +166,37 @@ function DeleteAction({ translation, rowWidth, onArmedChange, onPress }: DeleteA
   const { t } = useTranslation();
   const theme = useTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
+  const armed = useSharedValue(false);
   const follow = useSharedValue(0);
 
-  useAnimatedReaction(
-    () => translation.get() < -rowWidth * FULL_SWIPE,
-    (armed, before) => {
-      if (armed === (before ?? false)) return;
-      follow.set(withTiming(armed ? 1 : 0, { duration: 150 }));
-      scheduleOnRN(onArmedChange, armed);
-    },
-  );
+  // Not useAnimatedReaction: that runs once per frame, so it would miss the line in a quick swipe
+  // whose last move and release fall into the same frame. A listener runs on every move.
+  useEffect(() => {
+    const listenerId = Math.random();
+    scheduleOnUI(() => {
+      'worklet';
+      translation.addListener(listenerId, (value) => {
+        'worklet';
+        const isPast = value < -rowWidth * FULL_SWIPE;
+        if (isPast === armed.get()) return;
+        armed.set(isPast);
+        follow.set(withTiming(isPast ? 1 : 0, { duration: 150 }));
+        // With reduced motion, letting go moves the row back at once, before the release is
+        // reported. Waiting for the end of this event puts the two reports in the right order.
+        queueMicrotask(() => {
+          'worklet';
+          scheduleOnRN(onArmedChange, isPast);
+        });
+      });
+    });
+    return () => {
+      scheduleOnUI(() => {
+        'worklet';
+        translation.removeListener(listenerId);
+      });
+    };
+  }, [translation, rowWidth, onArmedChange, armed, follow]);
+
   // Invisible while the row is closed, or a red line could show between two rows.
   const areaStyle = useAnimatedStyle(() => ({ opacity: translation.get() < 0 ? 1 : 0 }));
   const labelStyle = useAnimatedStyle(() => ({

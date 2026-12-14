@@ -1,10 +1,10 @@
 import { FlashList, type FlashListRef, type ListRenderItem } from '@shopify/flash-list';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef, type RefObject } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { InspectionListItem } from '@/data/inspectionsRepo';
-import { useInspectionList } from '@/hooks/useInspectionList';
+import { useInspectionList, type InspectionList } from '@/hooks/useInspectionList';
 import { useMovingRows } from '@/hooks/useMovingRows';
 import { useTranslation } from '@/i18n';
 import { EmptyState } from '@/ui/components/EmptyState';
@@ -29,31 +29,52 @@ const keyExtractor = (item: InspectionListItem) => item.id;
 
 export default function InspectionListScreen() {
   const { t } = useTranslation();
-  const clearFilters = useFiltersStore((s) => s.clear);
-  const fabClearance = useFabClearance();
-
   const listRef = useRef<FlashListRef<InspectionListItem>>(null);
-  const { shown: list, moving, watch, stopMoving } = useMovingRows(useInspectionList(), listRef);
+  const { shown, moving, onDeleting, stopMoving } = useMovingRows(useInspectionList(), listRef);
   const deleteInspection = useCallback(
     (id: string) => {
-      watch(id);
+      onDeleting(id);
       return deleteWithUndo(id);
     },
-    [watch],
+    [onDeleting],
   );
-  const renderItem: ListRenderItem<InspectionListItem> = useCallback(
-    ({ item }) => <InspectionRow item={item} onPress={openInspection} onDelete={deleteInspection} />,
-    [deleteInspection],
-  );
+  const onScrollBegin = useCallback(() => {
+    closeOpenRow();
+    stopMoving();
+  }, [stopMoving]);
 
   useEffect(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [list?.query]);
+  }, [shown?.query]);
 
-  const onScrollBegin = () => {
-    closeOpenRow();
-    stopMoving();
-  };
+  return (
+    <View style={styles.screen}>
+      <OfflineBanner />
+      <ListToolbar />
+      <CellsMoving value={moving}>
+        <Rows list={shown} listRef={listRef} onDelete={deleteInspection} onScrollBegin={onScrollBegin} />
+      </CellsMoving>
+      <Fab icon="add" label={t('list.add')} onPress={() => router.navigate('/inspection/new')} />
+    </View>
+  );
+}
+
+interface RowsProps {
+  list: InspectionList | undefined;
+  listRef: RefObject<FlashListRef<InspectionListItem> | null>;
+  onDelete: (id: string) => Promise<boolean>;
+  onScrollBegin: () => void;
+}
+
+/** Memoised because useMovingRows needs FlashList to render only when the list changes. */
+const Rows = memo(function Rows({ list, listRef, onDelete, onScrollBegin }: RowsProps) {
+  const { t } = useTranslation();
+  const clearFilters = useFiltersStore((s) => s.clear);
+  const fabClearance = useFabClearance();
+  const renderItem: ListRenderItem<InspectionListItem> = useCallback(
+    ({ item }) => <InspectionRow item={item} onPress={openInspection} onDelete={onDelete} />,
+    [onDelete],
+  );
 
   const emptyState =
     list && isNarrowed(list.query) ? (
@@ -67,30 +88,23 @@ export default function InspectionListScreen() {
     );
 
   return (
-    <View style={styles.screen}>
-      <OfflineBanner />
-      <ListToolbar />
-      <CellsMoving value={moving}>
-        <FlashList
-          ref={listRef}
-          data={list?.items}
-          renderItem={renderItem}
-          CellRendererComponent={ListCell}
-          keyExtractor={keyExtractor}
-          ListEmptyComponent={list ? emptyState : null}
-          contentContainerStyle={{ paddingBottom: fabClearance }}
-          drawDistance={DRAW_DISTANCE}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          onScrollBeginDrag={onScrollBegin}
-          // Near the top, rows added above come into view. Further down, the rows being read stay put.
-          maintainVisibleContentPosition={{ autoscrollToTopThreshold: ROW_HEIGHT }}
-        />
-      </CellsMoving>
-      <Fab icon="add" label={t('list.add')} onPress={() => router.navigate('/inspection/new')} />
-    </View>
+    <FlashList
+      ref={listRef}
+      data={list?.items}
+      renderItem={renderItem}
+      CellRendererComponent={ListCell}
+      keyExtractor={keyExtractor}
+      ListEmptyComponent={list ? emptyState : null}
+      contentContainerStyle={{ paddingBottom: fabClearance }}
+      drawDistance={DRAW_DISTANCE}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      onScrollBeginDrag={onScrollBegin}
+      // Near the top, rows added above come into view. Further down, the rows being read stay put.
+      maintainVisibleContentPosition={{ autoscrollToTopThreshold: ROW_HEIGHT }}
+    />
   );
-}
+});
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },

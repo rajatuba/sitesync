@@ -22,8 +22,8 @@ export async function deleteWithUndo(id: string): Promise<boolean> {
     useSnackbar.getState().show({ message: t('list.deleteFailed') });
     return false;
   }
-  // It would cover the snackbar.
-  Keyboard.dismiss();
+  // It would cover the snackbar. Android makes room for the keyboard by itself.
+  if (process.env.EXPO_OS === 'ios') Keyboard.dismiss();
   useSnackbar.getState().show({
     message: t('list.deleted'),
     actionLabel: t('common.undo'),
