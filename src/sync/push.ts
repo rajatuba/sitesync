@@ -6,16 +6,21 @@
  *   2. settle: store the server's answer and remove the op, or record the failure.
  * If the app dies in between, the op is still in_flight, recovery re-queues it with the same
  * idempotency key, and the server replays its first answer.
+ *
+ * Photo ops are claimed and retried here too; photoPush.ts sends them.
  */
-import { withWrite, type Table } from '@/db/events';
+import { withWrite } from '@/db/events';
 import type { Db } from '@/db/types';
 import { diffFields } from '@/domain/diff';
 import { pickFields, type ServerRecord } from '@/domain/inspection';
 import { getInspection, setSyncMeta, type LocalInspection } from '@/data/inspectionsRepo';
 import {
+  OUTBOX_TABLES,
   complete,
   enqueue,
+  isInFlight,
   isNeverSent,
+  isPhotoOp,
   markFailed,
   markInFlight,
   markRetry,
@@ -26,6 +31,7 @@ import {
 
 import { handleConflict } from './conflicts';
 import { ConflictError, GoneError, NetworkError, ValidationError } from './errors';
+import { claimPhotoOp, dropUploadIfRemoved, sendPhotoOp, type PhotoClaim } from './photoPush';
 import { PURGE_TABLES, deleteFilesBestEffort, purgeInspection } from './purge';
 import type { ServerApi } from './serverApi';
 
@@ -37,18 +43,18 @@ export interface PushDeps {
   random: () => number;
   newId: () => string;
   deleteFiles: (relPaths: string[]) => Promise<void>;
+  /** Checked between the chunks of a photo. */
+  isStopped: () => boolean;
 }
 
 /**
  * - idle: nothing is eligible now.
  * - pushed: the server accepted the op.
- * - settled: the op was dealt with some other way (nothing to send, rejected or conflict).
+ * - settled: the op was dealt with some other way (nothing to send, rejected or conflict), or
+ *   a photo upload gave way to something else.
  * - network_error / error: the op will be retried after a backoff; stop the pass.
  */
 export type PushOutcome = 'idle' | 'pushed' | 'settled' | 'network_error' | 'error';
-
-/** Outbox mutators also write the inspection's sync_status and last_error. */
-const OUTBOX_TABLES: Table[] = ['outbox', 'inspections'];
 
 interface Claim {
   op: OutboxOp;
@@ -61,19 +67,21 @@ export async function pushNext(d: PushDeps): Promise<PushOutcome> {
   const claim = await claimNext(d);
   if (claim === 'idle' || claim === 'settled') return claim;
   try {
-    return await sendAndSettle(d, claim);
+    return 'photo' in claim ? await sendPhotoOp(d, claim) : await sendAndSettle(d, claim);
   } catch (e) {
     const isNetworkError = e instanceof NetworkError;
     // Includes a failed local write after the server answered: the same key gets that answer again.
     if (!isNetworkError) console.error(`Sync op ${claim.op.opType} failed unexpectedly`, e);
-    await withWrite(d.db, OUTBOX_TABLES, (tx) =>
-      markRetry(tx, claim.op, e instanceof Error ? e.message : String(e), d.now(), d.random()),
-    );
+    await withWrite(d.db, OUTBOX_TABLES, async (tx) => {
+      if (!(await isInFlight(tx, claim.op.id))) return; // Dropped during the request.
+      await markRetry(tx, claim.op, e instanceof Error ? e.message : String(e), d.now(), d.random());
+      if (claim.op.opType === 'photo_upload') await dropUploadIfRemoved(tx, claim.op, d);
+    });
     return isNetworkError ? 'network_error' : 'error';
   }
 }
 
-async function claimNext(d: PushDeps): Promise<Claim | 'idle' | 'settled'> {
+async function claimNext(d: PushDeps): Promise<Claim | PhotoClaim | 'idle' | 'settled'> {
   // Peek first, so an idle pass opens no transaction and emits no change event.
   if (!(await nextEligible(d.db, d.now()))) return 'idle';
   return withWrite(d.db, OUTBOX_TABLES, async (tx) => {
@@ -87,6 +95,7 @@ async function claimNext(d: PushDeps): Promise<Claim | 'idle' | 'settled'> {
       await complete(tx, op.id);
       return 'settled';
     }
+    if (isPhotoOp(op)) return (await claimPhotoOp(tx, op, d)) ?? 'settled';
     // Only a never-sent op may skip the call. One that may have reached the server has to be
     // sent again, since its replayed answer is the only way to learn what the server holds.
     const nothingToSend =
@@ -137,9 +146,7 @@ async function sendAndSettle(d: PushDeps, claim: Claim): Promise<PushOutcome> {
       }
       case 'photo_upload':
       case 'photo_delete':
-        // Task 11. Failed rather than skipped, or the loop would pick the same op forever.
-        await withWrite(d.db, OUTBOX_TABLES, (tx) => markFailed(tx, op.id, 'photo sync not implemented'));
-        return 'settled';
+        throw new Error(`${op.opType} is sent by photoPush`);
     }
   } catch (e) {
     if (e instanceof ValidationError) {
@@ -148,7 +155,7 @@ async function sendAndSettle(d: PushDeps, claim: Claim): Promise<PushOutcome> {
     }
     // The server never answers a create this way, so there it counts as unexpected.
     if ((e instanceof ConflictError || e instanceof GoneError) && op.opType !== 'create') {
-      await withWrite(d.db, [...OUTBOX_TABLES, 'conflicts'], (tx) =>
+      await withWrite(d.db, PURGE_TABLES, (tx) =>
         handleConflict(tx, op, e, d.newId, d.now()),
       );
       return 'settled';

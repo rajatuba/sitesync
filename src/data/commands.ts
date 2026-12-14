@@ -18,6 +18,7 @@ import {
   updateFields,
 } from './inspectionsRepo';
 import {
+  OUTBOX_TABLES,
   enqueue,
   enqueueDelete,
   enqueuePhotoDelete,
@@ -67,10 +68,6 @@ interface Outcome {
 
 const NO_OP: Outcome = { wrote: false };
 const WROTE: Outcome = { wrote: true };
-
-/** Outbox mutators also write the inspection's sync_status and last_error. */
-const OUTBOX_TABLES: Table[] = ['outbox', 'inspections'];
-const PHOTO_TABLES: Table[] = [...OUTBOX_TABLES, 'photos'];
 
 /** In the undo window: the row is soft-deleted and its delete is not in the outbox yet. */
 async function isInUndoWindow(tx: Db, id: string): Promise<boolean> {
@@ -217,7 +214,7 @@ export function createCommands(d: CommandDeps) {
      * is missing or deleted. The caller owns the files until this resolves.
      */
     async addPhoto(inspectionId: string, p: ProcessedPhoto): Promise<void> {
-      await write(PHOTO_TABLES, async (tx) => {
+      await write(OUTBOX_TABLES, async (tx) => {
         if (!(await getInspection(tx, inspectionId))) {
           throw new Error(`Cannot add a photo to inspection ${inspectionId}: it does not exist or is deleted`);
         }
@@ -247,7 +244,7 @@ export function createCommands(d: CommandDeps) {
      * Does nothing if the photo is already removed, or its inspection is (the photo goes with it).
      */
     async removePhoto(photoId: string): Promise<void> {
-      await write(PHOTO_TABLES, async (tx) => {
+      await write(OUTBOX_TABLES, async (tx) => {
         const photo = await getPhoto(tx, photoId);
         if (!photo || photo.deletedAt !== null) return NO_OP;
         if (!(await getInspection(tx, photo.inspectionId))) return NO_OP;

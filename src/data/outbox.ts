@@ -3,9 +3,8 @@
  * time, so an op only records *what* to sync, never the data.
  *
  * Mutators take the caller's transaction handle (`tx`), never open their own, and each
- * one recomputes the affected inspection's stored `sync_status`/`last_error` in that
- * same transaction. They write `outbox` and `inspections`, so the caller's `withWrite`
- * should emit both tables.
+ * one recomputes the affected inspection's stored `sync_status`/`last_error` and its photos'
+ * `upload_status` in that same transaction, so the caller's `withWrite` must emit OUTBOX_TABLES.
  *
  * An op is **never sent** when `state = 'queued' AND attempts = 0 AND last_error IS NULL`
  * (`isNeverSent`). Only never-sent ops absorb later edits, and only they may be dropped without
@@ -19,9 +18,13 @@
  */
 import { MAX_ATTEMPTS, backoffDelay } from '@/domain/backoff';
 import { deriveSyncStatus, type OpState } from '@/domain/syncStatus';
+import type { Table } from '@/db/events';
 import type { Db, SqlParam } from '@/db/types';
 
 import { setSyncMeta } from './inspectionsRepo';
+
+/** What the mutators here write, for the caller's withWrite. */
+export const OUTBOX_TABLES: Table[] = ['outbox', 'inspections', 'photos'];
 
 export type OpType = 'create' | 'update' | 'delete' | 'photo_upload' | 'photo_delete';
 
@@ -79,6 +82,9 @@ export const isNeverSent = (op: OutboxOp) =>
   op.state === 'queued' && op.attempts === 0 && op.lastError === null;
 const neverSent = (r: OutboxRow) => isNeverSent(rowToOp(r));
 
+export const isPhotoOp = (op: Pick<OutboxOp, 'opType'>) =>
+  op.opType === 'photo_upload' || op.opType === 'photo_delete';
+
 async function entityOps(tx: Db, entityId: string): Promise<OutboxRow[]> {
   return tx.getAll<OutboxRow>('SELECT * FROM outbox WHERE entity_id = ? ORDER BY id', [entityId]);
 }
@@ -87,7 +93,10 @@ async function getRow(tx: Db, id: number): Promise<OutboxRow | null> {
   return tx.getFirst<OutboxRow>('SELECT * FROM outbox WHERE id = ?', [id]);
 }
 
-/** Appends a never-sent op. next_attempt_at = 0 means "due now" whatever the clock says. */
+/**
+ * Appends an op, never sent unless attempts is given. next_attempt_at = 0 means "due now"
+ * whatever the clock says.
+ */
 async function append(
   tx: Db,
   opType: OpType,
@@ -95,11 +104,12 @@ async function append(
   inspectionId: string,
   now: number,
   newKey: () => string,
+  attempts = 0,
 ): Promise<void> {
   await tx.run(
     `INSERT INTO outbox (op_type, entity_id, inspection_id, idempotency_key, state, attempts, next_attempt_at, last_error, created_at)
-     VALUES (?, ?, ?, ?, 'queued', 0, 0, NULL, ?)`,
-    [opType, entityId, inspectionId, newKey(), now],
+     VALUES (?, ?, ?, ?, 'queued', ?, 0, NULL, ?)`,
+    [opType, entityId, inspectionId, newKey(), attempts, now],
   );
 }
 
@@ -110,10 +120,17 @@ async function append(
  *   been sent, including ones reset by Retry) an update is appended behind them.
  * - create / photo_upload: appended, unless a never-sent op of the same type for the entity
  *   is already waiting (a repeated call is a no-op rather than a duplicate).
+ * `mayHaveBeenSent` is for an op that takes over from a dropped one whose requests may have
+ * reached the server: the new op doesn't count as never sent either.
  */
 export async function enqueue(
   tx: Db,
-  i: { opType: 'create' | 'update' | 'photo_upload'; entityId: string; inspectionId: string },
+  i: {
+    opType: 'create' | 'update' | 'photo_upload';
+    entityId: string;
+    inspectionId: string;
+    mayHaveBeenSent?: boolean;
+  },
   now: number,
   newKey: () => string,
 ): Promise<void> {
@@ -121,7 +138,7 @@ export async function enqueue(
   const absorbs = (r: OutboxRow) =>
     neverSent(r) && (r.op_type === i.opType || (i.opType === 'update' && r.op_type === 'create'));
   if (!ops.some(absorbs)) {
-    await append(tx, i.opType, i.entityId, i.inspectionId, now, newKey);
+    await append(tx, i.opType, i.entityId, i.inspectionId, now, newKey, i.mayHaveBeenSent ? 1 : 0);
   }
   await recomputeSyncStatus(tx, i.inspectionId);
 }
@@ -206,8 +223,8 @@ interface CandidateRow extends OutboxRow {
 }
 
 /**
- * The next op to send, or null (TRD §4 eligibility). Lowest id first among queued ops
- * that are due (`next_attempt_at <= now`), where:
+ * The next op to send, or null (TRD §4 eligibility). Inspection ops before photo ops, then
+ * lowest id first, among queued ops that are due (`next_attempt_at <= now`), where:
  * - the op is the earliest op of its entity in any state, so per-record order holds and a
  *   failed or conflicted op blocks only later ops of its own entity;
  * - photo ops also need the parent on the server (`server_version IS NOT NULL`) and no
@@ -223,7 +240,7 @@ export async function nextEligible(db: Db, now: number): Promise<OutboxOp | null
        EXISTS (SELECT 1 FROM outbox c WHERE c.entity_id = o.inspection_id AND c.op_type = 'create') AS parent_has_create
      FROM outbox o LEFT JOIN inspections i ON i.id = o.inspection_id
      WHERE o.state = 'queued' AND o.next_attempt_at <= ?
-     ORDER BY o.id`,
+     ORDER BY o.op_type IN ('photo_upload', 'photo_delete'), o.id`,
     [now],
   );
   if (candidates.length === 0) return null;
@@ -236,9 +253,9 @@ export async function nextEligible(db: Db, now: number): Promise<OutboxOp | null
   for (const c of candidates) {
     if (firstIdOf.get(c.entity_id) !== c.id) continue;
     if (c.parent_deleted_at !== null && !c.parent_has_delete) continue;
-    const isPhotoOp = c.op_type === 'photo_upload' || c.op_type === 'photo_delete';
-    if (isPhotoOp && (c.parent_version === null || c.parent_has_create)) continue;
-    return rowToOp(c);
+    const op = rowToOp(c);
+    if (isPhotoOp(op) && (c.parent_version === null || c.parent_has_create)) continue;
+    return op;
   }
   return null;
 }
@@ -262,6 +279,33 @@ async function transition(tx: Db, id: number, sql: string, params: SqlParam[] = 
 /** queued → in_flight. Ops in any other state are left alone. */
 export async function markInFlight(tx: Db, id: number): Promise<void> {
   await transition(tx, id, "UPDATE outbox SET state = 'in_flight' WHERE id = ? AND state = 'queued'");
+}
+
+/** False once the op is gone (dropped by a delete, a purge or a restore) or no longer being sent. */
+export async function isInFlight(db: Db, id: number): Promise<boolean> {
+  return (await getRow(db, id))?.state === 'in_flight';
+}
+
+/**
+ * The server acknowledged part of an in_flight op, so earlier failures no longer count: the
+ * next one is attempt 1 again. Stays safe against "never sent" because every way out of
+ * in_flight raises attempts to at least 1 or records an error.
+ */
+export async function resetAttempts(tx: Db, id: number): Promise<void> {
+  await tx.run("UPDATE outbox SET attempts = 0 WHERE id = ? AND state = 'in_flight'", [id]);
+}
+
+/**
+ * in_flight → queued and due now, to let something else go first. Not a failure, so attempts
+ * only rises to 1: part of the op may have been sent, so it must not count as never sent.
+ */
+export async function giveWay(tx: Db, id: number): Promise<void> {
+  await transition(
+    tx,
+    id,
+    `UPDATE outbox SET state = 'queued', attempts = MAX(attempts, 1), next_attempt_at = 0
+     WHERE id = ? AND state = 'in_flight'`,
+  );
 }
 
 /** The op succeeded: it is removed. */
@@ -435,6 +479,10 @@ export async function earliestNextAttempt(db: Db, after?: number): Promise<numbe
  * and its photos'). Status precedence: conflict > failed > syncing > pending > synced
  * (deriveSyncStatus). last_error: the newest error of a failed op, else the newest error
  * of any op, else null. A missing inspection row is left alone (the UPDATE matches nothing).
+ *
+ * Also derives the upload_status of each of its photos from the photo's upload op. Without one,
+ * the photo is 'uploaded' if the server gave it a URL and 'pending' otherwise (e.g. a delete
+ * dropped its op), so remote_url must be written before the op is completed.
  */
 export async function recomputeSyncStatus(tx: Db, inspectionId: string): Promise<void> {
   const ops = await tx.getAll<{ state: OpState; last_error: string | null }>(
@@ -446,4 +494,15 @@ export async function recomputeSyncStatus(tx: Db, inspectionId: string): Promise
     ops.find((o) => o.last_error !== null)?.last_error ??
     null;
   await setSyncMeta(tx, inspectionId, { syncStatus: deriveSyncStatus(ops), lastError });
+  await tx.run(
+    `UPDATE photos SET upload_status =
+       CASE (SELECT o.state FROM outbox o WHERE o.entity_id = photos.id AND o.op_type = 'photo_upload')
+         WHEN 'queued' THEN 'pending'
+         WHEN 'in_flight' THEN 'uploading'
+         WHEN 'failed' THEN 'failed'
+         ELSE CASE WHEN remote_url IS NULL THEN 'pending' ELSE 'uploaded' END
+       END
+     WHERE inspection_id = ?`,
+    [inspectionId],
+  );
 }

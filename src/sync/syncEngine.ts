@@ -1,14 +1,20 @@
 /**
  * Decides when to sync and runs one pass at a time (TRD §5): commit expired deletes, push the
- * outbox, pull. push.ts and pull.ts do the work; the rules that prevent duplicates and lost
- * edits live there and in data/outbox.ts.
+ * outbox, pull. push.ts, photoPush.ts and pull.ts do the work; the rules that prevent
+ * duplicates and lost edits live there and in data/outbox.ts.
  */
 import { withWrite } from '@/db/events';
 import type { Db } from '@/db/types';
 import { backoffDelay } from '@/domain/backoff';
 import type { Commands } from '@/data/commands';
 import { kvGet, kvSet } from '@/data/kv';
-import { clearBackoff, earliestNextAttempt, nextEligible, recoverInFlight } from '@/data/outbox';
+import {
+  OUTBOX_TABLES,
+  clearBackoff,
+  earliestNextAttempt,
+  nextEligible,
+  recoverInFlight,
+} from '@/data/outbox';
 import type { NetworkSimulator } from '@/network/simulator';
 
 import { NetworkError } from './errors';
@@ -131,7 +137,7 @@ export function createSyncEngine(d: SyncEngineDeps) {
   }
 
   async function recover(): Promise<void> {
-    await withWrite(d.db, ['outbox', 'inspections'], recoverInFlight);
+    await withWrite(d.db, OUTBOX_TABLES, recoverInFlight);
     needsRecovery = false;
   }
 
@@ -145,8 +151,9 @@ export function createSyncEngine(d: SyncEngineDeps) {
       await withWrite(d.db, ['outbox'], clearBackoff);
     }
 
+    const deps = { ...d, isStopped: () => stopped };
     while (!stopped) {
-      const outcome = await pushNext(d);
+      const outcome = await pushNext(deps);
       if (outcome === 'idle') break;
       if (outcome === 'pushed') result.pushed++;
       if (outcome === 'network_error') return { ...result, networkError: true };
@@ -155,7 +162,7 @@ export function createSyncEngine(d: SyncEngineDeps) {
     if (stopped) return result;
 
     try {
-      result.pulled = await pull({ ...d, isStopped: () => stopped });
+      result.pulled = await pull(deps);
     } catch (e) {
       if (e instanceof NetworkError) return { ...result, networkError: true };
       throw e;
@@ -259,7 +266,8 @@ export function createSyncEngine(d: SyncEngineDeps) {
 
     /**
      * Cancels the timers and starts no further op. Resolves once the request in progress, if
-     * any, has finished and been stored, so the caller can then safely delete the data.
+     * any, has finished and been stored, so the caller can then safely delete the data. A photo
+     * upload stops after the current chunk and resumes there after start.
      */
     async stop(): Promise<void> {
       lifecycle++;

@@ -1,9 +1,10 @@
 import type { Table } from '@/db/events';
 import type { Db } from '@/db/types';
 import { hardDeleteInspection } from '@/data/inspectionsRepo';
+import { OUTBOX_TABLES } from '@/data/outbox';
 
 /** What purgeInspection writes, for the caller's withWrite. */
-export const PURGE_TABLES: Table[] = ['inspections', 'photos', 'outbox', 'conflicts'];
+export const PURGE_TABLES: Table[] = [...OUTBOX_TABLES, 'conflicts'];
 
 /**
  * Removes every local trace of an inspection that no longer exists on the server. Its ops go

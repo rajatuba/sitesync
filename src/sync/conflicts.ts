@@ -100,8 +100,8 @@ export async function listConflicts(db: Db): Promise<ConflictRow[]> {
 
 /**
  * Handles a refused update or delete. 'auto_merged' means sync carries on by itself;
- * 'needs_user' means the op is parked until resolveConflict. Writes outbox, inspections and
- * conflicts; the caller emits them.
+ * 'needs_user' means the op is parked until resolveConflict. Writes PURGE_TABLES; the caller
+ * emits them.
  */
 export async function handleConflict(
   tx: Db,
@@ -263,7 +263,7 @@ async function restartPhotos(
       orphaned.push(photo.localPath, photo.thumbPath);
       continue;
     }
-    await updatePhoto(tx, photo.id, { uploadedBytes: 0, remoteUrl: null, uploadStatus: 'pending' });
+    await updatePhoto(tx, photo.id, { uploadedBytes: 0, remoteUrl: null });
     await enqueue(tx, { opType: 'photo_upload', entityId: photo.id, inspectionId }, now, newKey);
   }
   return orphaned;
@@ -275,9 +275,14 @@ async function resumePhotos(tx: Db, inspectionId: string, newKey: () => string, 
     if (photo.deletedAt !== null) {
       await enqueuePhotoDelete(tx, photo.id, inspectionId, now, newKey);
     } else if (photo.uploadStatus !== 'uploaded') {
-      // uploaded_bytes stays: the server still has what it received, so the upload resumes.
-      await updatePhoto(tx, photo.id, { uploadStatus: 'pending' });
-      await enqueue(tx, { opType: 'photo_upload', entityId: photo.id, inspectionId }, now, newKey);
+      // uploaded_bytes stays: the server still has what it received, so the upload resumes. Even
+      // the whole photo may be there, if only the answer was lost, so removing it needs a delete.
+      await enqueue(
+        tx,
+        { opType: 'photo_upload', entityId: photo.id, inspectionId, mayHaveBeenSent: true },
+        now,
+        newKey,
+      );
     }
   }
 }
