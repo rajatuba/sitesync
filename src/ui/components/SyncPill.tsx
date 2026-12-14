@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Keyboard, Pressable, StyleSheet, Text } from 'react-native';
 
 import { countBySyncStatus } from '@/data/inspectionsRepo';
 import { useLiveQuery } from '@/hooks/useLiveQuery';
@@ -45,7 +45,7 @@ export function SyncPill() {
       accessibilityLabel={spoken.join('. ')}
       accessibilityHint={t('network.pillHint')}
       hitSlop={6}
-      onPress={() => router.navigate('/network')}
+      onPress={openNetworkSheet}
       style={({ pressed }) => [styles.pill, { backgroundColor: bg }, pressed && styles.pressed]}
     >
       <Icon name={mode} size={18} color={fg} />
@@ -60,6 +60,12 @@ export function SyncPill() {
     </Pressable>
   );
 }
+
+/** Closes the keyboard first: on Android a sheet that opens over it can end up off its place. */
+const openNetworkSheet = () => {
+  Keyboard.dismiss();
+  router.navigate('/network');
+};
 
 const makeStyles = ({ spacing, radius, font }: ThemeTokens) =>
   StyleSheet.create({
