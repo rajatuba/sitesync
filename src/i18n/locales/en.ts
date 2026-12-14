@@ -29,6 +29,22 @@ export const en = {
     open: 'Filters',
     openWithCount_one: 'Filters, {{count}} active',
     openWithCount_other: 'Filters, {{count}} active',
+    clearAll: 'Clear all',
+    status: 'Inspection status',
+    priority: 'Priority',
+    syncState: 'Sync state',
+    sortBy: 'Sort by',
+    sort: {
+      updated_desc: 'Last updated',
+      scheduled_asc: 'Scheduled date',
+      priority_desc: 'Priority',
+    },
+    /** A choice as screen readers say it, e.g. "Sync state: Failed". */
+    choiceLabel: '{{group}}: {{choice}}',
+    show: 'Show inspections',
+    showCount_one: 'Show {{count}} inspection',
+    showCount_other: 'Show {{count}} inspections',
+    showNone: 'No inspections match',
   },
   form: {
     newTitle: 'New inspection',

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Keyboard, StyleSheet, View } from 'react-native';
 
 import { useTranslation } from '@/i18n';
 import { useFiltersStore } from '@/ui/filtersStore';
@@ -24,11 +24,17 @@ export function ListToolbar() {
         icon="filter"
         count={count}
         label={count > 0 ? t('filters.openWithCount', { count }) : t('filters.open')}
-        onPress={() => router.navigate('/filters')}
+        onPress={openFilters}
       />
     </View>
   );
 }
+
+/** Closes the keyboard first: on Android a sheet that opens over it can end up off its place. */
+const openFilters = () => {
+  Keyboard.dismiss();
+  router.navigate('/filters');
+};
 
 const makeStyles = ({ colors, spacing }: ThemeTokens) =>
   StyleSheet.create({
