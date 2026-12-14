@@ -8,7 +8,7 @@
  * should emit both tables.
  *
  * An op is **never sent** when `state = 'queued' AND attempts = 0 AND last_error IS NULL`
- * (`neverSent`). Only never-sent ops absorb later edits, and only they may be dropped without
+ * (`isNeverSent`). Only never-sent ops absorb later edits, and only they may be dropped without
  * telling the server. Any other op may have reached it: a retry reuses the idempotency key, so
  * the server may replay a cached answer, and an edit folded into the op would be lost silently.
  *
@@ -75,7 +75,9 @@ function rowToOp(r: OutboxRow): OutboxOp {
  * The single definition of "never sent" (see the top of this file). Every failed send records
  * an error and Retry keeps it; crash recovery raises attempts to at least 1.
  */
-const neverSent = (r: OutboxRow) => r.state === 'queued' && r.attempts === 0 && r.last_error === null;
+export const isNeverSent = (op: OutboxOp) =>
+  op.state === 'queued' && op.attempts === 0 && op.lastError === null;
+const neverSent = (r: OutboxRow) => isNeverSent(rowToOp(r));
 
 async function entityOps(tx: Db, entityId: string): Promise<OutboxRow[]> {
   return tx.getAll<OutboxRow>('SELECT * FROM outbox WHERE entity_id = ? ORDER BY id', [entityId]);
@@ -383,6 +385,16 @@ export async function retryFailed(tx: Db, inspectionId?: string): Promise<void> 
   );
   await tx.run(`UPDATE outbox SET state = 'queued', attempts = 0, next_attempt_at = 0 WHERE ${where}`, params);
   for (const a of affected) await recomputeSyncStatus(tx, a.inspection_id);
+}
+
+/**
+ * Makes every queued op due now (TRD §5 "Skipping the backoff"), for triggers where the user
+ * expects sync to work at once: Sync now, a network mode change, a reconnect. attempts stay, so
+ * an op still fails after MAX_ATTEMPTS. Blocked or paused ops stay blocked (see nextEligible).
+ * Touches only the outbox: states don't change, so neither does any sync_status.
+ */
+export async function clearBackoff(tx: Db): Promise<void> {
+  await tx.run("UPDATE outbox SET next_attempt_at = 0 WHERE state = 'queued' AND next_attempt_at > 0");
 }
 
 /** Every op of an inspection (its own and its photos'), in enqueue order. */

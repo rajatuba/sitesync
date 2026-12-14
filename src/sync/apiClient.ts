@@ -9,7 +9,8 @@ function clone<T>(value: T): T {
 
 /**
  * The server as the sync engine sees it (TRD 2): every call crosses the simulated network, and
- * neither side ever holds a reference to the other's objects.
+ * its arguments and result are copied, so neither side shares those objects with the other.
+ * Thrown errors pass through as they are.
  */
 export function createApiClient(server: ServerApi, net: NetworkSimulator): ServerApi {
   const send =
