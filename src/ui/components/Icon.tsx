@@ -16,6 +16,8 @@ const SYMBOLS = {
   offline: { ios: 'wifi.slash', android: 'wifi_off', web: 'wifi_off' },
   online: { ios: 'wifi', android: 'wifi', web: 'wifi' },
   photo: { ios: 'photo', android: 'image', web: 'image' },
+  radioOff: { ios: 'circle', android: 'radio_button_unchecked', web: 'radio_button_unchecked' },
+  radioOn: { ios: 'largecircle.fill.circle', android: 'radio_button_checked', web: 'radio_button_checked' },
   search: { ios: 'magnifyingglass', android: 'search', web: 'search' },
   swap: { ios: 'arrow.left.arrow.right', android: 'swap_horiz', web: 'swap_horiz' },
   sync: { ios: 'arrow.triangle.2.circlepath', android: 'sync', web: 'sync' },

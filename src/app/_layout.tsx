@@ -1,4 +1,4 @@
-import { Stack, ThemeProvider, type NativeStackNavigationOptions } from 'expo-router';
+import { Stack, ThemeProvider, router, type NativeStackNavigationOptions } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
@@ -7,6 +7,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useTranslation } from '@/i18n';
 import { bootstrap } from '@/services';
 import { Button } from '@/ui/components/Button';
+import { IconButton } from '@/ui/components/IconButton';
 import { ListHeaderActions } from '@/ui/components/ListHeaderActions';
 import { SnackbarHost } from '@/ui/components/Snackbar';
 import { navTheme, useTheme, type ThemeTokens } from '@/ui/theme';
@@ -76,6 +77,18 @@ export default function RootLayout() {
           />
           <Stack.Screen name="inspection/new" options={{ title: t('form.newTitle') }} />
           <Stack.Screen name="inspection/[id]/index" options={{ title: t('detail.title') }} />
+          <Stack.Screen
+            name="conflict/[id]"
+            options={{
+              title: t('conflict.title'),
+              presentation: 'modal',
+              // Android shows its own back arrow here; iOS shows nothing on a modal.
+              headerLeft:
+                process.env.EXPO_OS === 'ios'
+                  ? () => <IconButton icon="close" label={t('conflict.close')} onPress={router.back} />
+                  : undefined,
+            }}
+          />
           <Stack.Screen name="sync" options={{ title: t('sync.title') }} />
           <Stack.Screen name="filters" options={SHEET} />
           <Stack.Screen name="network" options={SHEET} />
