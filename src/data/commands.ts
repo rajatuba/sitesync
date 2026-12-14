@@ -96,9 +96,13 @@ export function createCommands(d: CommandDeps) {
   async function write(tables: Table[], fn: (tx: Db) => Promise<Outcome>): Promise<void> {
     const { wrote, filePaths = [] } = await withWrite(d.db, tables, fn);
     if (!wrote) return;
-    d.onWrite();
+    // The write has committed, so nothing below may fail the command.
+    try {
+      d.onWrite();
+    } catch (e) {
+      console.error('onWrite threw', e);
+    }
     if (filePaths.length === 0) return;
-    // Best effort: the write has committed, so a leftover file must not fail the command.
     try {
       await d.deleteFiles(filePaths);
     } catch (e) {
@@ -110,9 +114,9 @@ export function createCommands(d: CommandDeps) {
   async function commitDeleteIn(tx: Db, id: string): Promise<string[]> {
     const { purgedLocally } = await enqueueDelete(tx, id, d.now(), d.newId);
     if (purgedLocally) return (await hardDeleteInspection(tx, id)).filePaths;
-    // Unblocks the delete if it sits behind a failed op. This must come after enqueueDelete:
-    // a failed update reset first would be fresh, so enqueueDelete would drop it, and if it
-    // had in fact reached the server the delete would hit a false version conflict.
+    // Unblocks the delete if it sits behind a failed op. enqueueDelete keeps that op because it
+    // may have been sent, and Retry keeps its key, so re-sending it tells the client the
+    // record's real version and the delete doesn't hit a false version conflict.
     await retryFailed(tx, id);
     return [];
   }
@@ -157,7 +161,8 @@ export function createCommands(d: CommandDeps) {
 
         await updateFields(tx, id, changes, nowIso());
         await enqueue(tx, { opType: 'update', entityId: id, inspectionId: id }, d.now(), d.newId);
-        // The new op would otherwise stay blocked behind a failed one.
+        // The new op would otherwise stay blocked behind a failed one. The failed op keeps its
+        // key, so if it had reached the server the new op still builds on the right version.
         await retryFailed(tx, id);
         return WROTE;
       });

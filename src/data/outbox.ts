@@ -7,15 +7,15 @@
  * same transaction. They write `outbox` and `inspections`, so the caller's `withWrite`
  * should emit both tables.
  *
- * Vocabulary:
- * - **fresh**: `state = 'queued' AND attempts = 0`. Only fresh ops absorb later intents
- *   (coalescing). An op that has been sent reuses its idempotency key on retry, so the
- *   server may replay a cached answer; an edit folded into it would be lost silently.
- * - **never sent**: fresh and `last_error IS NULL`. Every failed send records an error,
- *   and `retryFailed` keeps it, so an op reset by Retry is fresh (it has a new key) but
- *   not "never sent" (the record may already be on the server). Only never-sent creates
- *   absorb later updates, and only never-sent creates and uploads may be purged locally
- *   without telling the server.
+ * An op is **never sent** when `state = 'queued' AND attempts = 0 AND last_error IS NULL`
+ * (`neverSent`). Only never-sent ops absorb later edits, and only they may be dropped without
+ * telling the server. Any other op may have reached it: a retry reuses the idempotency key, so
+ * the server may replay a cached answer, and an edit folded into the op would be lost silently.
+ *
+ * An op keeps its key while its outcome is unknown: automatic retries, crash recovery and
+ * Retry. If an earlier attempt did succeed, the server replays that success and the client
+ * learns the record's real version, instead of conflicting with the user's own edit. The key
+ * changes only after a definite answer from the server (`markFailed`, `requeue`).
  */
 import { MAX_ATTEMPTS, backoffDelay } from '@/domain/backoff';
 import { deriveSyncStatus, type OpState } from '@/domain/syncStatus';
@@ -71,8 +71,11 @@ function rowToOp(r: OutboxRow): OutboxOp {
   };
 }
 
-const isFresh = (r: OutboxRow) => r.state === 'queued' && r.attempts === 0;
-const neverSent = (r: OutboxRow) => isFresh(r) && r.last_error === null;
+/**
+ * The single definition of "never sent" (see the top of this file). Every failed send records
+ * an error and Retry keeps it; crash recovery raises attempts to at least 1.
+ */
+const neverSent = (r: OutboxRow) => r.state === 'queued' && r.attempts === 0 && r.last_error === null;
 
 async function entityOps(tx: Db, entityId: string): Promise<OutboxRow[]> {
   return tx.getAll<OutboxRow>('SELECT * FROM outbox WHERE entity_id = ? ORDER BY id', [entityId]);
@@ -82,7 +85,7 @@ async function getRow(tx: Db, id: number): Promise<OutboxRow | null> {
   return tx.getFirst<OutboxRow>('SELECT * FROM outbox WHERE id = ?', [id]);
 }
 
-/** Appends a fresh op. next_attempt_at = 0 means "due now" whatever the clock says. */
+/** Appends a never-sent op. next_attempt_at = 0 means "due now" whatever the clock says. */
 async function append(
   tx: Db,
   opType: OpType,
@@ -100,13 +103,11 @@ async function append(
 
 /**
  * Records a create, update or photo_upload intent (TRD §4 coalescing).
- * - update: nothing is added while a never-sent create or a fresh update for the record
- *   is waiting, since that op will send the latest fields. A create reset by Retry is
- *   fresh but may already exist on the server, whose create is idempotent by id and would
- *   ignore folded-in fields, so an update is appended behind it. Otherwise (no ops, or
- *   only ops that were sent, are in flight, failed or in conflict) an update is appended.
- * - create / photo_upload: appended, unless a fresh op of the same type for the entity is
- *   already waiting (a repeated call is a no-op rather than a duplicate).
+ * - update: nothing is added while a never-sent create or update for the record is waiting,
+ *   since that op will send the latest fields. Otherwise (no ops, or only ops that may have
+ *   been sent, including ones reset by Retry) an update is appended behind them.
+ * - create / photo_upload: appended, unless a never-sent op of the same type for the entity
+ *   is already waiting (a repeated call is a no-op rather than a duplicate).
  */
 export async function enqueue(
   tx: Db,
@@ -116,9 +117,7 @@ export async function enqueue(
 ): Promise<void> {
   const ops = await entityOps(tx, i.entityId);
   const absorbs = (r: OutboxRow) =>
-    i.opType === 'update'
-      ? (r.op_type === 'create' && neverSent(r)) || (r.op_type === 'update' && isFresh(r))
-      : r.op_type === i.opType && isFresh(r);
+    neverSent(r) && (r.op_type === i.opType || (i.opType === 'update' && r.op_type === 'create'));
   if (!ops.some(absorbs)) {
     await append(tx, i.opType, i.entityId, i.inspectionId, now, newKey);
   }
@@ -131,8 +130,9 @@ export async function enqueue(
  * - Always removes every photo op of the inspection (the server drops its photos with it).
  * - A never-sent create exists: every op of the inspection is removed, nothing goes to the
  *   server, and `purgedLocally` is true (the caller hard-deletes the row and photo files).
- * - Otherwise fresh updates are removed (the delete supersedes them), ops that were sent
- *   stay (they keep their order), and a delete is appended.
+ * - Otherwise never-sent updates are removed (the delete supersedes them) and a delete is
+ *   appended. Ops that may have been sent stay ahead of it: their retry tells the client the
+ *   record's real version, without which the delete could hit a false version conflict.
  * Idempotent: if a delete op already exists, nothing more is appended.
  */
 export async function enqueueDelete(
@@ -151,10 +151,9 @@ export async function enqueueDelete(
     await tx.run('DELETE FROM outbox WHERE inspection_id = ?', [inspectionId]);
     purgedLocally = true;
   } else if (!ops.some((r) => r.op_type === 'delete')) {
-    await tx.run(
-      "DELETE FROM outbox WHERE entity_id = ? AND op_type = 'update' AND state = 'queued' AND attempts = 0",
-      [inspectionId],
-    );
+    for (const r of ops) {
+      if (r.op_type === 'update' && neverSent(r)) await tx.run('DELETE FROM outbox WHERE id = ?', [r.id]);
+    }
     await append(tx, 'delete', inspectionId, inspectionId, now, newKey);
   }
   await recomputeSyncStatus(tx, inspectionId);
@@ -301,9 +300,26 @@ export async function markRetry(
   await recomputeSyncStatus(tx, row.inspection_id);
 }
 
-/** A permanent failure (e.g. validation). attempts is left as is. */
+/**
+ * A permanent failure (e.g. validation). attempts is left as is. The server gave a definite
+ * answer and may have cached it under the op's key, so the key is rotated at once; otherwise
+ * Retry would only get the same error back.
+ */
 export async function markFailed(tx: Db, id: number, error: string): Promise<void> {
-  await transition(tx, id, "UPDATE outbox SET state = 'failed', last_error = ? WHERE id = ?", [error]);
+  const row = await getRow(tx, id);
+  if (row === null) return;
+  await tx.run("UPDATE outbox SET state = 'failed', last_error = ?, idempotency_key = ? WHERE id = ?", [
+    error,
+    rotateKey(row.idempotency_key),
+    id,
+  ]);
+  await recomputeSyncStatus(tx, row.inspection_id);
+}
+
+/** Derives a new key from the old one, so no key generator is needed: "k" → "k#r1" → "k#r2". */
+function rotateKey(key: string): string {
+  const m = /^(.*)#r(\d+)$/.exec(key);
+  return m ? `${m[1]}#r${Number(m[2]) + 1}` : `${key}#r1`;
 }
 
 /** The server reported a conflict; details live in the conflicts table, so the error is cleared. */
@@ -312,7 +328,7 @@ export async function markConflict(tx: Db, id: number): Promise<void> {
 }
 
 /**
- * Puts an op back in the queue as a new request: fresh (attempts 0), due now, with the
+ * Puts an op back in the queue as a new request: never sent, due now, with the
  * given new idempotency key and optionally a new type (e.g. restore turns an update into
  * a create). Used by auto-merge and conflict resolution.
  */
@@ -333,7 +349,7 @@ export async function requeue(
 /**
  * Crash recovery (TRD §5): in_flight ops go back to `queued`, keeping their key and
  * next_attempt_at. attempts is kept but raised to at least 1: the interrupted send may
- * have reached the server, so the op must not count as fresh, or a later edit would be
+ * have reached the server, so the op must not count as never sent, or a later edit would be
  * folded into a request the server may answer from its idempotency cache (TRD §4).
  * Runs in its own transaction (inline if `db` is already one). Returns how many ops moved.
  */
@@ -351,35 +367,22 @@ export async function recoverInFlight(db: Db): Promise<number> {
 }
 
 /**
- * The key for an op reset by Retry: a new request, so it must not reuse a key whose
- * outcome (success or error) the server may have cached. Derived from the old key so
- * this function needs no key generator: "k" → "k#r1" → "k#r2".
- */
-function retryKey(key: string): string {
-  const m = /^(.*)#r(\d+)$/.exec(key);
-  return m ? `${m[1]}#r${Number(m[2]) + 1}` : `${key}#r1`;
-}
-
-/**
  * Retry / Retry all (TRD §5): failed ops (of one inspection, or all) go back to `queued`
- * with attempts 0, due now, and a new idempotency key. last_error is kept, as a record
- * that the op may already have reached the server (see "never sent" above); it is
- * replaced by the next failure or removed with the op.
+ * with attempts 0, due now. The key is kept, so if an attempt did reach the server it replays
+ * its answer. last_error is kept too, so the op doesn't count as never sent; it is replaced
+ * by the next failure or removed with the op.
  */
 export async function retryFailed(tx: Db, inspectionId?: string): Promise<void> {
-  const rows =
+  const [where, params]: [string, SqlParam[]] =
     inspectionId === undefined
-      ? await tx.getAll<OutboxRow>("SELECT * FROM outbox WHERE state = 'failed'")
-      : await tx.getAll<OutboxRow>("SELECT * FROM outbox WHERE state = 'failed' AND inspection_id = ?", [
-          inspectionId,
-        ]);
-  for (const r of rows) {
-    await tx.run(
-      "UPDATE outbox SET state = 'queued', attempts = 0, next_attempt_at = 0, idempotency_key = ? WHERE id = ?",
-      [retryKey(r.idempotency_key), r.id],
-    );
-  }
-  for (const id of new Set(rows.map((r) => r.inspection_id))) await recomputeSyncStatus(tx, id);
+      ? ["state = 'failed'", []]
+      : ["state = 'failed' AND inspection_id = ?", [inspectionId]];
+  const affected = await tx.getAll<{ inspection_id: string }>(
+    `SELECT DISTINCT inspection_id FROM outbox WHERE ${where}`,
+    params,
+  );
+  await tx.run(`UPDATE outbox SET state = 'queued', attempts = 0, next_attempt_at = 0 WHERE ${where}`, params);
+  for (const a of affected) await recomputeSyncStatus(tx, a.inspection_id);
 }
 
 /** Every op of an inspection (its own and its photos'), in enqueue order. */
