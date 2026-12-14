@@ -159,7 +159,9 @@ function decodeError(err: StoredError): Error {
 function remoteEditNotes(notes: string, at: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   const suffix = `\n[Remote] Updated by supervisor at ${pad(at.getHours())}:${pad(at.getMinutes())}`;
-  return notes.slice(0, NOTES_MAX - suffix.length) + suffix;
+  // Trimmed like every other stored value (empty notes would leave a leading newline), or the
+  // client's next edit would trim it and send a notes change the user never made.
+  return (notes.slice(0, NOTES_MAX - suffix.length) + suffix).trim();
 }
 
 /** db must be the root database, not a transaction handle: every write opens its own transaction. */
