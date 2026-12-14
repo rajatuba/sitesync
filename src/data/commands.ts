@@ -7,6 +7,8 @@ import type { Db } from '@/db/types';
 import { withWrite, type Table } from '@/db/events';
 import { diffFields } from '@/domain/diff';
 import { inspectionFieldsSchema, pickFields, type InspectionFields } from '@/domain/inspection';
+import { settleConflictForDelete } from '@/sync/conflicts';
+import { PURGE_TABLES } from '@/sync/purge';
 
 import {
   getInspection,
@@ -68,7 +70,7 @@ const WROTE: Outcome = { wrote: true };
 
 /** Outbox mutators also write the inspection's sync_status and last_error. */
 const OUTBOX_TABLES: Table[] = ['outbox', 'inspections'];
-const ALL_TABLES: Table[] = [...OUTBOX_TABLES, 'photos'];
+const PHOTO_TABLES: Table[] = [...OUTBOX_TABLES, 'photos'];
 
 /** In the undo window: the row is soft-deleted and its delete is not in the outbox yet. */
 async function isInUndoWindow(tx: Db, id: string): Promise<boolean> {
@@ -110,8 +112,10 @@ export function createCommands(d: CommandDeps) {
     }
   }
 
-  /** Queues the delete, or purges a record that was never sent. Returns the orphaned files. */
+  /** Queues the delete, or purges a record the server doesn't have. Returns the orphaned files. */
   async function commitDeleteIn(tx: Db, id: string): Promise<string[]> {
+    const purgedFiles = await settleConflictForDelete(tx, id);
+    if (purgedFiles) return purgedFiles;
     const { purgedLocally } = await enqueueDelete(tx, id, d.now(), d.newId);
     if (purgedLocally) return (await hardDeleteInspection(tx, id)).filePaths;
     // Unblocks the delete if it sits behind a failed op. enqueueDelete keeps that op because it
@@ -188,7 +192,7 @@ export function createCommands(d: CommandDeps) {
 
     /** Does nothing if the delete was undone or already committed (a late snackbar expiry). */
     async commitDelete(id: string): Promise<void> {
-      await write(ALL_TABLES, async (tx) => {
+      await write(PURGE_TABLES, async (tx) => {
         if (!(await isInUndoWindow(tx, id))) return NO_OP;
         return { wrote: true, filePaths: await commitDeleteIn(tx, id) };
       });
@@ -199,7 +203,7 @@ export function createCommands(d: CommandDeps) {
       const cutoff = new Date(cutoffMs).toISOString();
       // Runs at the start of every sync, so skip the transaction and change event when idle.
       if ((await expiredDeleteIds(d.db, cutoff)).length === 0) return;
-      await write(ALL_TABLES, async (tx) => {
+      await write(PURGE_TABLES, async (tx) => {
         // Read again inside the transaction: an undo may have landed in between.
         const ids = await expiredDeleteIds(tx, cutoff);
         const filePaths: string[] = [];
@@ -213,7 +217,7 @@ export function createCommands(d: CommandDeps) {
      * is missing or deleted. The caller owns the files until this resolves.
      */
     async addPhoto(inspectionId: string, p: ProcessedPhoto): Promise<void> {
-      await write(ALL_TABLES, async (tx) => {
+      await write(PHOTO_TABLES, async (tx) => {
         if (!(await getInspection(tx, inspectionId))) {
           throw new Error(`Cannot add a photo to inspection ${inspectionId}: it does not exist or is deleted`);
         }
@@ -243,7 +247,7 @@ export function createCommands(d: CommandDeps) {
      * Does nothing if the photo is already removed, or its inspection is (the photo goes with it).
      */
     async removePhoto(photoId: string): Promise<void> {
-      await write(ALL_TABLES, async (tx) => {
+      await write(PHOTO_TABLES, async (tx) => {
         const photo = await getPhoto(tx, photoId);
         if (!photo || photo.deletedAt !== null) return NO_OP;
         if (!(await getInspection(tx, photo.inspectionId))) return NO_OP;

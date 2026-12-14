@@ -14,6 +14,7 @@ import { pickFields, type ServerRecord } from '@/domain/inspection';
 import { getInspection, setSyncMeta, type LocalInspection } from '@/data/inspectionsRepo';
 import {
   complete,
+  enqueue,
   isNeverSent,
   markFailed,
   markInFlight,
@@ -168,11 +169,21 @@ function requireAcknowledged(row: LocalInspection) {
 /**
  * Moves the base to what the server now holds. Local fields stay as they are: an edit made
  * during the request then shows up as a difference, which its own op sends next.
+ *
+ * That op normally exists already. After a restore it may not: if someone else restored the
+ * record first, the server answers with their fields, and without an update the next pull would
+ * overwrite the local ones. A queued delete makes the difference irrelevant.
  */
 async function acknowledge(d: PushDeps, op: OutboxOp, rec: ServerRecord): Promise<void> {
   await withWrite(d.db, OUTBOX_TABLES, async (tx) => {
     await setSyncMeta(tx, op.inspectionId, { serverVersion: rec.version, base: pickFields(rec) });
     await complete(tx, op.id);
+
+    const id = op.inspectionId;
+    const row = await getInspection(tx, id, { includeDeleted: true });
+    if (!row || Object.keys(diffFields(pickFields(rec), row)).length === 0) return;
+    if ((await opsForInspection(tx, id)).some((o) => o.opType === 'delete')) return;
+    await enqueue(tx, { opType: 'update', entityId: id, inspectionId: id }, d.now(), d.newId);
   });
 }
 

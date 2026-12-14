@@ -77,10 +77,15 @@ export async function insertPhoto(tx: Db, p: LocalPhoto): Promise<void> {
   );
 }
 
-/** Live (not deleted) photos of an inspection, oldest first. */
-export async function listPhotos(db: Db, inspectionId: string): Promise<LocalPhoto[]> {
+/** Photos of an inspection, oldest first. Removed ones are left out unless asked for. */
+export async function listPhotos(
+  db: Db,
+  inspectionId: string,
+  opts: { includeDeleted?: boolean } = {},
+): Promise<LocalPhoto[]> {
+  const live = opts.includeDeleted ? '' : 'AND deleted_at IS NULL';
   const rows = await db.getAll<PhotoRow>(
-    'SELECT * FROM photos WHERE inspection_id = ? AND deleted_at IS NULL ORDER BY created_at, id',
+    `SELECT * FROM photos WHERE inspection_id = ? ${live} ORDER BY created_at, id`,
     [inspectionId],
   );
   return rows.map(rowToPhoto);
