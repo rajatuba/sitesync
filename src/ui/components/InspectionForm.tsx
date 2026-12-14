@@ -128,7 +128,7 @@ export function InspectionForm({
   }
 
   const rows: TextRowContext = {
-    values,
+    start,
     errors,
     onChange: set,
     register: (field, input) => {
@@ -209,7 +209,8 @@ export function InspectionForm({
 }
 
 interface TextRowContext {
-  values: InspectionFields;
+  /** What the fields hold when the form opens. */
+  start: InspectionFields;
   errors: Partial<Record<Field, FieldError>>;
   onChange: (field: TextField, value: string) => void;
   register: (field: TextField, input: TextInputRef | null) => void;
@@ -225,7 +226,7 @@ interface TextRowProps
   next?: TextField;
 }
 
-function TextRow({ field, required, next, values, errors, onChange, register, focus, ...input }: TextRowProps) {
+function TextRow({ field, required, next, start, errors, onChange, register, focus, ...input }: TextRowProps) {
   const { t } = useTranslation();
   const label = t(`form.fields.${field}`);
   const error = errors[field];
@@ -234,7 +235,9 @@ function TextRow({ field, required, next, values, errors, onChange, register, fo
       {...input}
       ref={(ref) => register(field, ref)}
       label={required ? t('form.required', { field: label }) : label}
-      value={values[field]}
+      // Not `value`: the form never changes the text itself, and writing back every keystroke can
+      // move the cursor while the user types fast.
+      defaultValue={start[field]}
       onChangeText={(text) => onChange(field, text)}
       error={error && t(error.key, { max: error.max })}
       {...(next && {

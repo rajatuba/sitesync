@@ -11,7 +11,6 @@ export const en = {
     cancel: 'Cancel',
     delete: 'Delete',
     undo: 'Undo',
-    cancel: 'Cancel',
     startFailed: 'SiteSync could not start.',
     comingSoon: 'This screen is not available yet.',
   },
