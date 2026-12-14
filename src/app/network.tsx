@@ -49,6 +49,8 @@ export default function NetworkScreen() {
         <View onLayout={(e) => (remoteEditY.current = e.nativeEvent.layout.y)}>
           <Section title={t('network.remoteEdit.title')}>
             <RemoteEditPicker
+              // Starts over: after a reset, its last result is no longer true.
+              key={String(resetting)}
               disabled={resetting}
               onDone={() => scrollRef.current?.scrollTo({ y: remoteEditY.current })}
             />

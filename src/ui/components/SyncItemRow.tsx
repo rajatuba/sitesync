@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { shallow } from 'zustand/shallow';
 
 import { MAX_ATTEMPTS } from '@/domain/backoff';
@@ -10,6 +10,9 @@ import { TOUCH_TARGET, useTheme, type ThemeTokens } from '@/ui/theme';
 
 import { Button } from './Button';
 import { Icon } from './Icon';
+
+/** Below this width, at the normal font size, the Retry button goes under the texts. */
+const MIN_WIDTH_SIDE_BY_SIDE = 270;
 
 interface Props {
   item: SyncItem;
@@ -24,6 +27,8 @@ export const SyncItemRow = memo(
     const { t } = useTranslation();
     const theme = useTheme();
     const styles = useMemo(() => makeStyles(theme), [theme]);
+    const { width, fontScale } = useWindowDimensions();
+    const isStacked = width / fontScale < MIN_WIDTH_SIDE_BY_SIDE;
     const detail = describeProgress(item, t);
     // A deleted inspection has no detail screen, but its conflict can be resolved.
     const canOpen = item.group === 'conflict' || !item.isHidden;
@@ -41,23 +46,23 @@ export const SyncItemRow = memo(
       </>
     );
     return (
-      <View style={styles.row}>
+      <View style={[styles.row, !isStacked && styles.sideBySide]}>
         {canOpen ? (
           <Pressable
             accessibilityRole="button"
             accessibilityHint={t(item.group === 'conflict' ? 'sync.openConflict' : 'sync.openInspection')}
             onPress={() => onOpen(item)}
-            style={({ pressed }) => [styles.body, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.body, !isStacked && styles.fill, pressed && styles.pressed]}
           >
             {body}
           </Pressable>
         ) : (
-          <View accessible style={styles.body}>
+          <View accessible style={[styles.body, !isStacked && styles.fill]}>
             {body}
           </View>
         )}
         {item.group === 'failed' && (
-          <View style={styles.retry}>
+          <View style={[styles.retry, isStacked && styles.retryBelow]}>
             <Button
               variant="secondary"
               label={t('common.retry')}
@@ -103,20 +108,15 @@ function describeProgress(item: SyncItem, t: Translate): string | null {
 
 const makeStyles = ({ colors, spacing, font }: ThemeTokens) =>
   StyleSheet.create({
-    // With large text the Retry button goes below the texts.
+    // No background: heights vary, so rows can overlap by a pixel, and the next one would hide
+    // this one's line.
     row: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      alignItems: 'center',
-      justifyContent: 'flex-end',
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: colors.border,
-      backgroundColor: colors.surface,
     },
+    sideBySide: { flexDirection: 'row', alignItems: 'center' },
+    fill: { flex: 1 },
     body: {
-      flexGrow: 1,
-      flexShrink: 1,
-      flexBasis: 220,
       minHeight: TOUCH_TARGET,
       flexDirection: 'row',
       alignItems: 'center',
@@ -131,4 +131,5 @@ const makeStyles = ({ colors, spacing, font }: ThemeTokens) =>
     detail: { ...font.secondary, color: colors.textMuted },
     error: { color: colors.danger },
     retry: { paddingVertical: spacing.sm, paddingRight: spacing.lg },
+    retryBelow: { alignSelf: 'flex-end', paddingTop: 0, paddingBottom: spacing.md },
   });

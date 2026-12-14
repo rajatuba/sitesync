@@ -112,7 +112,7 @@ function GroupHeader({ group, count }: { group: SyncGroup; count: number }) {
 
 const makeStyles = ({ colors, spacing, font }: ThemeTokens) =>
   StyleSheet.create({
-    screen: { flex: 1 },
+    screen: { flex: 1, backgroundColor: colors.surface },
     header: {
       padding: spacing.lg,
       borderBottomWidth: StyleSheet.hairlineWidth,
@@ -127,7 +127,6 @@ const makeStyles = ({ colors, spacing, font }: ThemeTokens) =>
       paddingHorizontal: spacing.lg,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: colors.border,
-      backgroundColor: colors.surface,
     },
     count: { ...font.label, color: colors.textMuted },
   });
