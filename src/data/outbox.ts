@@ -14,7 +14,8 @@
  * - **never sent**: fresh and `last_error IS NULL`. Every failed send records an error,
  *   and `retryFailed` keeps it, so an op reset by Retry is fresh (it has a new key) but
  *   not "never sent" (the record may already be on the server). Only never-sent creates
- *   and uploads may be purged locally without telling the server.
+ *   absorb later updates, and only never-sent creates and uploads may be purged locally
+ *   without telling the server.
  */
 import { MAX_ATTEMPTS, backoffDelay } from '@/domain/backoff';
 import { deriveSyncStatus, type OpState } from '@/domain/syncStatus';
@@ -99,9 +100,11 @@ async function append(
 
 /**
  * Records a create, update or photo_upload intent (TRD §4 coalescing).
- * - update: nothing is added while a fresh create or fresh update for the record is
- *   waiting, since that op will send the latest fields. Otherwise (no ops, or only ops
- *   that were sent, are in flight, failed or in conflict) a new update is appended.
+ * - update: nothing is added while a never-sent create or a fresh update for the record
+ *   is waiting, since that op will send the latest fields. A create reset by Retry is
+ *   fresh but may already exist on the server, whose create is idempotent by id and would
+ *   ignore folded-in fields, so an update is appended behind it. Otherwise (no ops, or
+ *   only ops that were sent, are in flight, failed or in conflict) an update is appended.
  * - create / photo_upload: appended, unless a fresh op of the same type for the entity is
  *   already waiting (a repeated call is a no-op rather than a duplicate).
  */
@@ -113,7 +116,9 @@ export async function enqueue(
 ): Promise<void> {
   const ops = await entityOps(tx, i.entityId);
   const absorbs = (r: OutboxRow) =>
-    isFresh(r) && (i.opType === 'update' ? r.op_type === 'create' || r.op_type === 'update' : r.op_type === i.opType);
+    i.opType === 'update'
+      ? (r.op_type === 'create' && neverSent(r)) || (r.op_type === 'update' && isFresh(r))
+      : r.op_type === i.opType && isFresh(r);
   if (!ops.some(absorbs)) {
     await append(tx, i.opType, i.entityId, i.inspectionId, now, newKey);
   }
