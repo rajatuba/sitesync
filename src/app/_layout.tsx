@@ -1,13 +1,29 @@
-import { Stack } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Button, StyleSheet, Text, View } from 'react-native';
+import { Stack, ThemeProvider, type NativeStackNavigationOptions } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { useTranslation } from '@/i18n';
 import { bootstrap } from '@/services';
+import { Button } from '@/ui/components/Button';
+import { ListHeaderActions } from '@/ui/components/ListHeaderActions';
+import { navTheme, useTheme, type ThemeTokens } from '@/ui/theme';
 
 type BootStatus = 'loading' | 'ready' | 'failed';
 
+/** Each sheet draws its own title, and a SheetGrabber for Android. */
+const SHEET: NativeStackNavigationOptions = {
+  presentation: 'formSheet',
+  sheetAllowedDetents: [0.5, 0.9],
+  sheetGrabberVisible: true,
+  headerShown: false,
+};
+
 export default function RootLayout() {
+  const { t } = useTranslation();
+  const theme = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
   const [status, setStatus] = useState<BootStatus>('loading');
 
   useEffect(() => {
@@ -30,29 +46,53 @@ export default function RootLayout() {
   if (status === 'loading') {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" />
+        <ActivityIndicator size="large" color={theme.colors.text} />
       </View>
     );
   }
   if (status === 'failed') {
     return (
       <View style={styles.centered}>
-        <Text>SiteSync could not start.</Text>
-        <Button title="Retry" onPress={() => setStatus('loading')} />
+        <Text style={styles.message}>{t('common.startFailed')}</Text>
+        <Button label={t('common.retry')} onPress={() => setStatus('loading')} />
       </View>
     );
   }
   return (
     <GestureHandlerRootView style={styles.root}>
-      <Stack>
-        <Stack.Screen name="index" options={{ title: 'SiteSync' }} />
-      </Stack>
+      <ThemeProvider value={navTheme(theme)}>
+        <StatusBar style={theme.scheme === 'dark' ? 'light' : 'dark'} />
+        <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
+          <Stack.Screen
+            name="index"
+            options={{
+              title: t('common.appName'),
+              headerShadowVisible: false,
+              headerRight: () => <ListHeaderActions />,
+            }}
+          />
+          <Stack.Screen name="inspection/new" options={{ title: t('form.newTitle') }} />
+          <Stack.Screen name="inspection/[id]/index" options={{ title: t('detail.title') }} />
+          <Stack.Screen name="sync" options={{ title: t('sync.title') }} />
+          <Stack.Screen name="filters" options={SHEET} />
+          <Stack.Screen name="network" options={SHEET} />
+        </Stack>
+      </ThemeProvider>
       {/* The Snackbar host goes here, so it shows above every screen. */}
     </GestureHandlerRootView>
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1 },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24 },
-});
+const makeStyles = ({ colors, spacing, font }: ThemeTokens) =>
+  StyleSheet.create({
+    root: { flex: 1 },
+    centered: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.lg,
+      padding: spacing.xl,
+      backgroundColor: colors.bg,
+    },
+    message: { ...font.body, color: colors.text, textAlign: 'center' },
+  });

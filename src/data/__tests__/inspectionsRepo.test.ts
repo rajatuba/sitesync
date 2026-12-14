@@ -220,6 +220,7 @@ describe('listInspections', () => {
       scheduledFor: insp.scheduledFor,
       updatedAt: insp.updatedAt,
       syncStatus: 'synced',
+      retrying: false,
       thumbPath: `photos/${insp.id}/p-first_thumb.jpg`,
       photoCount: 2,
     });

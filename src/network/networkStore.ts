@@ -39,6 +39,9 @@ export const useNetworkStore = create<NetworkState>()((set) => ({
   },
 }));
 
+/** The mode the app behaves as: Offline whenever the device itself is offline (PRD N4). */
+export const effectiveMode = (s: NetworkState): NetworkMode => (s.deviceOnline ? s.mode : 'offline');
+
 /** Loads the stored mode (anything unknown counts as online) and gives the store what it needs. */
 export function connectNetworkStore(storedMode: string | null, c: Connection): void {
   connection = c;

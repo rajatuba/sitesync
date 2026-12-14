@@ -34,6 +34,8 @@ export interface InspectionListItem {
   scheduledFor: string;
   updatedAt: string;
   syncStatus: SyncStatus;
+  /** Waiting to sync, and an earlier attempt failed. */
+  retrying: boolean;
   thumbPath: string | null;
   photoCount: number;
 }
@@ -173,7 +175,7 @@ function escapeLike(term: string): string {
 /**
  * Live (not soft-deleted) inspections matching q. Filters AND across groups and OR within
  * a group. Search is a case-insensitive (ASCII) substring match on title, site, address
- * and inspector. Columns are aliased straight to InspectionListItem keys.
+ * and inspector. Columns are aliased to InspectionListItem keys.
  */
 export async function listInspections(db: Db, q: ListQuery): Promise<InspectionListItem[]> {
   const where = ['i.deleted_at IS NULL'];
@@ -200,6 +202,7 @@ export async function listInspections(db: Db, q: ListQuery): Promise<InspectionL
   const sql = `
     SELECT i.id, i.title, i.site_name AS siteName, i.status, i.priority, i.category,
       i.scheduled_for AS scheduledFor, i.updated_at AS updatedAt, i.sync_status AS syncStatus,
+      (i.sync_status = 'pending' AND i.last_error IS NOT NULL) AS retrying,
       (SELECT p.thumb_path FROM photos p
         WHERE p.inspection_id = i.id AND p.deleted_at IS NULL
         ORDER BY p.created_at, p.id LIMIT 1) AS thumbPath,
@@ -208,7 +211,8 @@ export async function listInspections(db: Db, q: ListQuery): Promise<InspectionL
     FROM inspections i
     WHERE ${where.join(' AND ')}
     ORDER BY ${orderBy(q.sort)}`;
-  return db.getAll<InspectionListItem>(sql, params);
+  const rows = await db.getAll<Omit<InspectionListItem, 'retrying'> & { retrying: number }>(sql, params);
+  return rows.map((r) => ({ ...r, retrying: r.retrying === 1 }));
 }
 
 /** Writes the given fields (undefined keys are skipped) and updatedAt. */

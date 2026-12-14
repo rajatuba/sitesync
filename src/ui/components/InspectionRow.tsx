@@ -1,0 +1,105 @@
+import { memo, useMemo } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { shallow } from 'zustand/shallow';
+
+import type { InspectionListItem } from '@/data/inspectionsRepo';
+import { useTranslation } from '@/i18n';
+import { formatDate } from '@/i18n/format';
+import { FIXED_HEIGHT_FONT_SCALE, useTheme, type ThemeTokens } from '@/ui/theme';
+
+import { SyncBadge, syncStatusKey } from './SyncBadge';
+import { Thumbnail } from './Thumbnail';
+
+export const ROW_HEIGHT = 84;
+
+interface Props {
+  item: InspectionListItem;
+  /** Pass a stable function, or every row renders again. */
+  onPress: (id: string) => void;
+}
+
+/**
+ * Three lines in a fixed height: what, where and when, how it stands. Text grows with the system
+ * font up to FIXED_HEIGHT_FONT_SCALE, which is all the height allows, and is cut with an ellipsis.
+ */
+export const InspectionRow = memo(
+  function InspectionRow({ item, onPress }: Props) {
+    const { t } = useTranslation();
+    const theme = useTheme();
+    const styles = useMemo(() => makeStyles(theme), [theme]);
+    const status = t(`enums.status.${item.status}`);
+    const priority = t(`enums.priority.${item.priority}`);
+    const date = formatDate(item.scheduledFor);
+    const text = { numberOfLines: 1, maxFontSizeMultiplier: FIXED_HEIGHT_FONT_SCALE };
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t('list.rowLabel', {
+          title: item.title,
+          site: item.siteName,
+          status,
+          priority,
+          date,
+          sync: t(syncStatusKey(item.syncStatus, item.retrying)),
+        })}
+        onPress={() => onPress(item.id)}
+        style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+      >
+        <Thumbnail path={item.thumbPath} />
+        <View style={styles.content}>
+          <Text {...text} style={styles.title}>
+            {item.title}
+          </Text>
+          <View style={styles.line}>
+            <Text {...text} style={styles.site}>
+              {item.siteName}
+            </Text>
+            <Text {...text} style={styles.when}>
+              <Text style={item.priority === 'high' && styles.high}>{priority}</Text>
+              {` · ${date}`}
+            </Text>
+          </View>
+          <View style={styles.line}>
+            <Text {...text} style={styles.status}>
+              {status}
+            </Text>
+            <SyncBadge
+              status={item.syncStatus}
+              retrying={item.retrying}
+              maxFontSizeMultiplier={FIXED_HEIGHT_FONT_SCALE}
+            />
+          </View>
+        </View>
+      </Pressable>
+    );
+  },
+  // Every query returns new item objects, mostly with the same values.
+  (a, b) => a.onPress === b.onPress && shallow(a.item, b.item),
+);
+
+const makeStyles = ({ colors, spacing, font }: ThemeTokens) =>
+  StyleSheet.create({
+    row: {
+      height: ROW_HEIGHT,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      paddingHorizontal: spacing.lg,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    pressed: { backgroundColor: colors.surfaceAlt },
+    content: { flex: 1, gap: 2 },
+    line: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    title: { ...font.title, color: colors.text },
+    site: { ...font.secondary, flexShrink: 1, color: colors.textMuted },
+    when: { ...font.secondary, color: colors.textMuted },
+    high: { fontWeight: font.label.fontWeight, color: colors.text },
+    status: { ...font.label, color: colors.text },
+  });
