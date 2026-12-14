@@ -49,6 +49,7 @@ export const EDITABLE_FIELDS: readonly (keyof InspectionFields)[] = [
 ];
 
 const TOO_LONG = 'form.errors.tooLong';
+export const NOTES_MAX = 4000;
 
 export const inspectionFieldsSchema: z.ZodType<InspectionFields> = z.object({
   title: z.string().trim().min(1, 'form.errors.titleRequired').max(120, TOO_LONG),
@@ -59,7 +60,7 @@ export const inspectionFieldsSchema: z.ZodType<InspectionFields> = z.object({
   status: z.enum(STATUSES),
   priority: z.enum(PRIORITIES),
   scheduledFor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  notes: z.string().trim().max(4000, TOO_LONG),
+  notes: z.string().trim().max(NOTES_MAX, TOO_LONG),
 });
 
 export function pickFields(x: InspectionFields & object): InspectionFields {
