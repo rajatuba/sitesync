@@ -10,6 +10,7 @@ const SYMBOLS = {
   check: { ios: 'checkmark', android: 'check', web: 'check' },
   clock: { ios: 'clock', android: 'schedule', web: 'schedule' },
   close: { ios: 'xmark', android: 'close', web: 'close' },
+  delete: { ios: 'trash', android: 'delete', web: 'delete' },
   filter: { ios: 'line.3.horizontal.decrease', android: 'filter_list', web: 'filter_list' },
   flaky: { ios: 'wifi.exclamationmark', android: 'wifi_tethering_error', web: 'wifi_tethering_error' },
   offline: { ios: 'wifi.slash', android: 'wifi_off', web: 'wifi_off' },

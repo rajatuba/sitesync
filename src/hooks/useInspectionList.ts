@@ -7,7 +7,7 @@ import { useLiveQuery } from './useLiveQuery';
 
 const SEARCH_DEBOUNCE_MS = 150;
 
-interface InspectionList {
+export interface InspectionList {
   items: InspectionListItem[];
   /** The query these items are the answer to. The same object until the query changes. */
   query: ListQuery;

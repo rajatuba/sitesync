@@ -8,6 +8,8 @@ export const en = {
   common: {
     appName: 'SiteSync',
     retry: 'Retry',
+    delete: 'Delete',
+    undo: 'Undo',
     startFailed: 'SiteSync could not start.',
     comingSoon: 'This screen is not available yet.',
   },
@@ -23,6 +25,10 @@ export const en = {
     clearFilters: 'Clear filters',
     emptyTitle: 'No inspections yet',
     emptyHint: 'Tap + to add the first one.',
+    deleted: 'Inspection deleted',
+    deleteFailed: 'The inspection could not be deleted. Try again.',
+    undoFailed: 'The inspection could not be restored.',
+    undoTooLate: 'Too late to undo. The inspection is deleted.',
   },
   filters: {
     title: 'Filters',

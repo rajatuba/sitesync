@@ -8,6 +8,7 @@ import { useTranslation } from '@/i18n';
 import { bootstrap } from '@/services';
 import { Button } from '@/ui/components/Button';
 import { ListHeaderActions } from '@/ui/components/ListHeaderActions';
+import { SnackbarHost } from '@/ui/components/Snackbar';
 import { navTheme, useTheme, type ThemeTokens } from '@/ui/theme';
 
 type BootStatus = 'loading' | 'ready' | 'failed';
@@ -80,7 +81,7 @@ export default function RootLayout() {
           <Stack.Screen name="network" options={SHEET} />
         </Stack>
       </ThemeProvider>
-      {/* The Snackbar host goes here, so it shows above every screen. */}
+      <SnackbarHost />
     </GestureHandlerRootView>
   );
 }
