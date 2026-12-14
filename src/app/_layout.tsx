@@ -17,6 +17,8 @@ const SHEET: NativeStackNavigationOptions = {
   presentation: 'formSheet',
   sheetAllowedDetents: [0.5, 0.9],
   sheetGrabberVisible: true,
+  // iOS rounds sheets by itself; Android leaves them square.
+  sheetCornerRadius: process.env.EXPO_OS === 'android' ? 16 : undefined,
   headerShown: false,
 };
 

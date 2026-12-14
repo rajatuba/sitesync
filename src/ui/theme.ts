@@ -56,6 +56,14 @@ export const TOUCH_TARGET = 48;
  */
 export const FIXED_HEIGHT_FONT_SCALE = 1.3;
 
+/**
+ * A font for text that has a maxFontSizeMultiplier. Android applies that limit to the letters but
+ * not to lineHeight, so past the limit the lines would keep growing; the font's own height doesn't.
+ */
+export function limitedFont({ fontSize, fontWeight }: ThemeTokens['font']['body']) {
+  return { fontSize, fontWeight, includeFontPadding: false };
+}
+
 export const lightTheme: ThemeTokens = {
   scheme: 'light',
   colors: {

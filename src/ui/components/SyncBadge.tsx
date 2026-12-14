@@ -3,10 +3,10 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { SyncStatus } from '@/domain/inspection';
 import { useTranslation, type TranslationKey } from '@/i18n';
-import { TOUCH_TARGET, useTheme, type ThemeTokens } from '@/ui/theme';
+import { TOUCH_TARGET, limitedFont, useTheme, type ThemeTokens } from '@/ui/theme';
 
 import { Icon, type IconName } from './Icon';
-import { Spin } from './Spin';
+import { SyncingIcon } from './SyncingIcon';
 
 const ICONS: Record<SyncStatus, IconName> = {
   synced: 'check',
@@ -38,11 +38,14 @@ export function SyncBadge({ status, retrying, onPress, maxFontSizeMultiplier }: 
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const { fg, bg } = theme.colors.syncBadge[status];
   const label = t(syncStatusKey(status, retrying));
-  const icon = <Icon name={ICONS[status]} size={ICON_SIZE} color={fg} />;
 
   const badge = (
     <View accessibilityLabel={label} style={[styles.badge, { backgroundColor: bg }]}>
-      {status === 'syncing' ? <Spin>{icon}</Spin> : icon}
+      {status === 'syncing' ? (
+        <SyncingIcon size={ICON_SIZE} color={fg} />
+      ) : (
+        <Icon name={ICONS[status]} size={ICON_SIZE} color={fg} />
+      )}
       <Text
         numberOfLines={1}
         maxFontSizeMultiplier={maxFontSizeMultiplier}
@@ -80,5 +83,5 @@ const makeStyles = ({ spacing, radius, font }: ThemeTokens) =>
       borderRadius: radius.sm,
       borderCurve: 'continuous',
     },
-    label: { ...font.badge, flexShrink: 1 },
+    label: { ...limitedFont(font.badge), flexShrink: 1 },
   });

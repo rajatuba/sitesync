@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { TOUCH_TARGET, useTheme, type ThemeTokens } from '@/ui/theme';
+import { TOUCH_TARGET, limitedFont, useTheme, type ThemeTokens } from '@/ui/theme';
 
 import { Icon, type IconName } from './Icon';
 
@@ -58,5 +58,5 @@ const makeStyles = ({ colors, radius, font }: ThemeTokens) =>
       justifyContent: 'center',
       backgroundColor: colors.primary,
     },
-    countText: { ...font.badge, color: colors.onPrimary },
+    countText: { ...limitedFont(font.badge), color: colors.onPrimary },
   });

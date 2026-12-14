@@ -1,16 +1,17 @@
 import { memo, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { PixelRatio, Pressable, StyleSheet, Text, View } from 'react-native';
 import { shallow } from 'zustand/shallow';
 
 import type { InspectionListItem } from '@/data/inspectionsRepo';
 import { useTranslation } from '@/i18n';
 import { formatDate } from '@/i18n/format';
-import { FIXED_HEIGHT_FONT_SCALE, useTheme, type ThemeTokens } from '@/ui/theme';
+import { FIXED_HEIGHT_FONT_SCALE, limitedFont, useTheme, type ThemeTokens } from '@/ui/theme';
 
 import { SyncBadge, syncStatusKey } from './SyncBadge';
 import { Thumbnail } from './Thumbnail';
 
-export const ROW_HEIGHT = 84;
+/** 84, in whole pixels. With a fraction, neighbours overlap by a pixel, which can hide the line between them. */
+export const ROW_HEIGHT = PixelRatio.roundToNearestPixel(84);
 
 interface Props {
   item: InspectionListItem;
@@ -90,16 +91,17 @@ const makeStyles = ({ colors, spacing, font }: ThemeTokens) =>
       backgroundColor: colors.surface,
     },
     pressed: { backgroundColor: colors.surfaceAlt },
-    content: { flex: 1, gap: 2 },
+    content: { flex: 1, gap: spacing.xs },
     line: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: spacing.sm,
     },
-    title: { ...font.title, color: colors.text },
-    site: { ...font.secondary, flexShrink: 1, color: colors.textMuted },
-    when: { ...font.secondary, color: colors.textMuted },
+    // Visible, because at some font sizes Android's ellipsis runs a pixel or two past the edge.
+    title: { ...limitedFont(font.title), overflow: 'visible', color: colors.text },
+    site: { ...limitedFont(font.secondary), flexShrink: 1, color: colors.textMuted },
+    when: { ...limitedFont(font.secondary), color: colors.textMuted },
     high: { fontWeight: font.label.fontWeight, color: colors.text },
-    status: { ...font.label, color: colors.text },
+    status: { ...limitedFont(font.label), color: colors.text },
   });

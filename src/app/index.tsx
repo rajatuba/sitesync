@@ -13,6 +13,9 @@ import { ListToolbar } from '@/ui/components/ListToolbar';
 import { OfflineBanner } from '@/ui/components/OfflineBanner';
 import { isNarrowed, useFiltersStore } from '@/ui/filtersStore';
 
+/** How far past the screen rows are drawn. FlashList's 250 left blank gaps in fast flings. */
+const DRAW_DISTANCE = ROW_HEIGHT * 8;
+
 // navigate, not push: a double tap must not open the same screen twice.
 const openInspection = (id: string) =>
   router.navigate({ pathname: '/inspection/[id]', params: { id } });
@@ -54,6 +57,7 @@ export default function InspectionListScreen() {
         keyExtractor={keyExtractor}
         ListEmptyComponent={list ? emptyState : null}
         contentContainerStyle={{ paddingBottom: fabClearance }}
+        drawDistance={DRAW_DISTANCE}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         // Near the top, rows added above come into view. Further down, the rows being read stay put.

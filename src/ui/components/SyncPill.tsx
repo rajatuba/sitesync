@@ -6,7 +6,7 @@ import { countBySyncStatus } from '@/data/inspectionsRepo';
 import { useLiveQuery } from '@/hooks/useLiveQuery';
 import { useTranslation } from '@/i18n';
 import { effectiveMode, useNetworkStore } from '@/network/networkStore';
-import { FIXED_HEIGHT_FONT_SCALE, useTheme, type ThemeTokens } from '@/ui/theme';
+import { FIXED_HEIGHT_FONT_SCALE, limitedFont, useTheme, type ThemeTokens } from '@/ui/theme';
 
 import { Icon } from './Icon';
 
@@ -72,5 +72,5 @@ const makeStyles = ({ spacing, radius, font }: ThemeTokens) =>
       borderRadius: radius.full,
     },
     pressed: { opacity: 0.75 },
-    label: { ...font.label, fontVariant: ['tabular-nums'] },
+    label: { ...limitedFont(font.label), fontVariant: ['tabular-nums'] },
   });
