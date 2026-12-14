@@ -1,8 +1,8 @@
 /**
- * Sends photo ops (TRD §5). An upload is many requests: ask the server what it has, send 128 KiB
- * chunks from there, complete. After each answer a short transaction stores the progress and
- * decides whether to go on, so text edits never wait for more than one chunk and an interrupted
- * upload resumes where it stopped.
+ * Sends photo ops (TRD §5). An upload is many requests: 128 KiB chunks from the last known offset,
+ * then complete. After each answer a short transaction stores the progress and decides whether to
+ * go on, so text edits never wait for more than one chunk and an interrupted upload resumes where
+ * it stopped.
  *
  * During any request the op can vanish (its inspection was deleted, purged or restored). A
  * restore even starts the photo over under a new op. So every transaction first checks that this
@@ -76,14 +76,11 @@ async function uploadPhoto(d: PushDeps, claim: PhotoClaim): Promise<'pushed' | '
   const { id: photoId, inspectionId, bytes } = photo;
   try {
     let received = photo.uploadedBytes;
-    if (received < bytes) {
-      received = (await d.api.getPhotoUploadStatus(photoId)).receivedBytes;
-      if (!(await saveProgress(d, claim, received))) return 'settled';
-    }
     while (received < bytes) {
       const length = Math.min(CHUNK_SIZE, bytes - received);
       const chunk = { photoId, inspectionId, offset: received, length, totalBytes: bytes };
-      // The server's count is what matters: if the offset was wrong, sending resumes from there.
+      // The server's count is what matters, even if it is lower than ours. A chunk at the wrong
+      // offset changes nothing there and returns the right one, so no status request is needed.
       received = (await d.api.uploadPhotoChunk(chunk)).receivedBytes;
       if (!(await saveProgress(d, claim, received))) return 'settled';
     }
